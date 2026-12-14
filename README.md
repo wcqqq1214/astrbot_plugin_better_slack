@@ -1,7 +1,7 @@
-<h1 align="center">Better Slack — Slack 体验增强插件</h1>
+<h1 align="center">Better Slack</h1>
 
 <p align="center">
-  为 AstrBot 的 Slack 适配器提供原生 Markdown 渲染、渐进式流式回复、可选任务进度卡片与事件去重，无需修改主仓库代码。
+  在不修改主仓库核心代码的前提下，全面升级 AstrBot 的 Slack 体验：原生 Markdown 渲染、渐进式流式回复、可选任务进度卡片、事件去重与结构化报错。
 </p>
 
 <p align="center">
@@ -21,88 +21,115 @@
 </p>
 
 <p align="center">
+  <a href="#效果对比">效果对比</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="#原生-markdown-与流式回复">Markdown 与流式</a> ·
+  <a href="#原生-markdown-与渐进式流式">Markdown 与流式</a> ·
   <a href="#任务进度卡片">任务进度卡片</a> ·
   <a href="#事件去重与工具报错">去重与报错</a> ·
   <a href="#插件设置">插件设置</a> ·
-  <a href="#常见问题">常见问题</a>
+  <a href="#安全兼容性与说明">安全与说明</a>
 </p>
 
 ---
 
-以外挂插件形式增强 AstrBot 内置 Slack 适配器（支持 Socket Mode 与 Webhook Mode）。启用后自动为已运行及新建的 Slack 实例注入增强能力，禁用或卸载插件后自动恢复 AstrBot 原始行为。需要 **AstrBot 4.30.0+**。
+Better Slack 是专为 **AstrBot ≥ 4.30.0** 打造的 Slack 运行时增强外挂，同时支持 **Socket Mode** 与 **Webhook Mode**。启用后自动热绑定正在运行的 Slack 适配器并同步更新新建实例；停用或卸载后自动撤回所有 Hook，完整恢复 AstrBot 原始行为。
+
+## 效果对比
+
+| 能力维度 | AstrBot 原生 Slack 适配器 | Better Slack |
+| --- | --- | --- |
+| **Markdown 渲染** | 仅 `section.mrkdwn`，嵌套列表与标准 Markdown 易失真 | 原生 `markdown_text` / `markdown` block，保留列表缩进、引用与 `<@U...>` 提及 |
+| **超长回复与代码块** | 单块超 3,000 字符易触发 `invalid_blocks` 或截断报错 | 按段落/换行智能拆分为 ≤ 12,000 字符分片，跨分片代码块自动闭合与续接 |
+| **流式输出体验** | 不支持流式（`support_streaming_message=False`），整段完成后才发送 | 线程内使用 `chat.startStream` 等原生流式接口；频道顶层与受限工作区平滑回退 `chat.update` 原地编辑 |
+| **工具进度可见性** | 无工具执行反馈 | 可选 `native_task_cards` 展示实时 `plan` 任务进度卡片（支持降级为文本清单），任何异常均不阻塞正答 |
+| **事件重推去重** | Slack 3s 超时重推或并发投递会重复回复 | Webhook & Socket Mode 统一 `event_id` 去重（处理中返回 `503` 保留重试，失败/取消立即解锁） |
+| **工具失败感知** | 直接发图失败或计算机工具报错常返回普通字符串，模型误以为成功 | 结构化转换为 `CallToolResult(isError=True)`，模型与任务卡片均准确感知失败 |
 
 ## 快速开始
 
-### 安装与生效
+### 1. 安装与生效
 
-1. 在 AstrBot 管理面板 **插件 → 安装插件** 中导入本仓库，或将项目放入 `data/plugins/astrbot_plugin_better_slack`。
-2. 启用插件后无需修改主仓库代码，已运行的 Slack 平台实例会自动热绑定。
-3. 如需体验原生流式回复，请确保在 AstrBot **配置 → 对话设置** 中开启 **流式输出（streaming_response）**。
+1. 在 AstrBot 管理面板 **插件 → 安装插件** 中导入本仓库，或克隆/放置到 `data/plugins/astrbot_plugin_better_slack`。
+2. 启用插件即可，**无需修改 AstrBot 主代码、无需重启容器或进程**——已启动的 Slack 适配器会自动热绑定。
+3. 如需开启渐进式流式输出，请在 AstrBot **配置 → 对话设置** 中确认已打开 **流式输出（`streaming_response`）**。
 
-### 开启任务进度卡片（可选）
+### 2. 开启任务进度卡片（可选）
 
-任务进度卡片默认关闭，可在以下任一位置开启（仅在已有 `thread_ts` 的线程回复中生效）：
+任务进度卡片默认关闭，可在以下任一位置启用（仅在已有 `thread_ts` 的线程回复中展示）：
 
-- 在 **插件设置** 中开启 **启用 Slack 任务进度卡片（`native_task_cards`）** 并重载插件；或
-- 在 Slack 平台配置中开启 `slack_native_task_cards`。
+- **插件设置（推荐）**：打开 **启用 Slack 任务进度卡片（`native_task_cards`）**，保存并重载插件；或
+- **平台配置**：在 Slack 平台设置中勾选 **Slack 任务进度卡片（`slack_native_task_cards`）**。
 
 > [!NOTE]
-> 在支持 Slack Agents & AI Apps（`chat:write` + 线程流式权限）的线程中，会直接渲染原生 `plan` 任务卡片；不支持原生卡片的工作区会自动降级为一条原地更新的文本进度消息。
+> 当工作区支持 Slack 流式卡片接口时展示原生 `plan` 进度卡片；若当前工作区权限受限或拒绝卡片请求，会自动平滑降级为一条原地 `chat.update` 的文本进度清单，始终不耽误正文发送。
 
-## 原生 Markdown 与流式回复
+<details>
+<summary>查看 Slack App 权限与工作区兼容说明</summary>
 
-- **原生 Markdown 渲染**：使用 Slack `markdown_text` / `markdown` block 发送回复，完整保留嵌套无序/有序列表、行内代码、链接与 `<@U...>` 用户提及，不再因 `mrkdwn` 转换丢失列表缩进与边界。
-- **12,000 字符智能分片**：长文本与代码回复按段落与换行边界拆分为多个 ≤ 12,000 字符的块；跨消息拆分的围栏代码块（` ``` ` / ` ~~~ `）会自动闭合并在下一条重新打开，且不丢弃源代码缩进。
-- **混合图文与兼容兜底**：图片消息会尽量与相邻 Markdown 文本按原始顺序合并发送；遇到 Slack `no_text` 拒收（如未闭合 `#` 等空渲染 Markdown）时，仅对被拒片段回退为纯文本（`mrkdwn=False`），绝不因网络超时或未知结果重复重发。
-- **线程原生流式 + 频道流式编辑**：
-  - 在已有线程中优先使用 `chat.startStream` / `chat.appendStream` / `chat.stopStream`；若工作区未开启流式权限，自动缓存并回退为 `chat.postMessage` / `chat.update` 原地编辑。
-  - 生成中发生暂停（如等待工具执行）时按 1.5s 节流刷新；调用工具直接发消息或发送图片前会自动封口当前文本流并保持原线程上下文，确保输出顺序不乱。
+| 能力范围 | 所需 Slack 权限 / 条件 | 说明 |
+| --- | --- | --- |
+| 原生 Markdown、分片、频道原地流式、去重 | 标准机器人权限（`chat:write` 等） | **Slack Free 免费工作区即可开箱即用**，不要求付费套餐 |
+| 线程原生流式（`chat.startStream`） | Slack Agents & AI Apps + `chat:write` + 已有 `thread_ts` | 不支持时自动按 `AsyncWebClient` 缓存降级为 `chat.update` 原地编辑，不反复试错 |
+| 原生 `plan` 任务进度卡片 | 工作区支持 `task_display_mode="plan"` + 已有 `thread_ts` | 被工作区拒绝时自动切换为紧凑型文本进度消息 |
+
+</details>
+
+## 原生 Markdown 与渐进式流式
+
+- **完整保留排版语义**：通过 `markdown_text` 与 `markdown` block 渲染标题、引用、嵌套列表、行内代码与 `<@U...>` 用户提及。
+- **围栏感知分片**：超出 12,000 字符上限的文本或代码输出会在段落与换行处拆分；跨消息切开的代码块会自动补全结尾围栏并在下一分片重新开启，完整保留原始缩进。
+- **精准兼容性兜底**：若 Slack 返回 `no_text` 拒绝特定分片（例如孤立 `#` 等空白渲染结果），仅对被拒片段回退为 `mrkdwn=False` 纯文本；对网络超时或未知发送状态**绝不盲目重发**，防止重复刷屏。
+- **流式协同与工具顺序保证**：
+  - 生成停顿时按 `1.5s` 节流刷新；
+  - 当工具调用 `send_message_to_user` 或输出图片/附件时，先加锁封口当前文本流并继承当前线程上下文（`thread_ts`），再发送媒体并开启后续段落，确保图文与工具结果顺序严谨、线程不迷路。
 
 ## 任务进度卡片
 
-- **原生 `plan` 卡片**：在线程流式回复期间实时展示 `AstrBot 工具进度`，每个工具调用对应独立 `task_update` 状态（`in_progress` → `complete` / `error`）。
-- **容错与不阻塞正答**：
-  - 每次进度请求均带 3 秒独立超时，不开启 SDK 自动重试；进度请求失败、限流或超时时记录脱敏日志并跳过/合并更新，绝不阻塞工具执行或吞掉最终回答。
-  - 超过流式有效期（`message_not_in_streaming_state`）时自动续期一次；生成被中断或取消时会将未确认任务标记为失败（`（状态未确认）`）。
-- **文本进度降级**：当工作区拒绝 `task_display_mode="plan"` 时自动切换为一条原地 `chat.update` 的文本进度清单；超过 8 项工具调用时自动折叠早期状态计数，保持消息紧凑。
+- **实时 `plan` 状态更新**：在线程流式回复中动态展示 `AstrBot 工具进度` 卡片，逐一跟踪每个工具的 `in_progress` → `complete` / `error` 状态（并自动过滤自身产生的进度事件，不污染对话追踪摘要）。
+- **正文优先、故障隔离**：
+  - 每次进度请求拥有独立的 **3 秒超时**，并禁用 SDK 自动重试；出现限流、网络超时或接口拒收时合并/跳过后续更新，日志中仅输出脱敏状态，**绝不阻塞工具执行或吞掉最终回答**；
+  - 若流式状态过期（`message_not_in_streaming_state`）会自动续期一次；生成中途取消或异常结束时，未确认任务会被封口为失败（`（状态未确认）`）；
+  - 当降级为原地文本清单且工具调用超过 8 项时，自动折叠早期完成计数，保持界面清爽。
 
 ## 事件去重与工具报错
 
-- **Webhook 与 Socket Mode 统一去重**：对 Slack `event_id` 进行并发占位与已完成去重（最多保留 10,000 条、10 分钟 TTL）。
-  - 同一事件仍在处理中时，Webhook 返回 `503` 让 Slack 保留安全重试；
-  - 转换或入队失败（含取消）会立即释放占位，保证后续重试可正常处理，不会丢失消息。
-- **结构化工具报错**：将直接发送工具（`tool_direct_result`）失败、`send_message_to_user` 及常用内置计算机工具（Shell / Python / 文件读写）的执行失败转为 `CallToolResult(isError=True)`，让模型与任务进度卡片都能准确识别工具失败状态。
+- **Webhook & Socket Mode 统一去重**：对 Slack `event_id` 维护并发在途集与已完成缓存（最多 10,000 条、10 分钟过期）。
+  - 同一事件仍在转换/入队中时，Webhook 返回 HTTP `503` 让 Slack 安全重推，避免并发双响应；
+  - 若消息转换、入队失败或任务被取消，会立即释放并发占位，确保后续重试不被误丢。
+- **结构化工具报错（`isError=True`）**：统一覆盖直接发消息工具（`tool_direct_result`）投递失败、`send_message_to_user` 失败以及内置计算机工具（Shell / Python / 文件读写）报错，避免核心运行时误填充“成功/已发送”占位语，同时让 LLM 与任务卡片准确识别失败并停止错误推理。
 
 ## 插件设置
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `enable_progressive_streaming` | `true` | 启用 Slack 原生 Markdown 渲染与渐进式流式回复。 |
-| `native_task_cards` | `false` | 在 Slack 线程回复中启用原生任务进度卡片（支持降级为文本进度）。 |
-| `enable_event_dedup` | `true` | 启用 Slack Webhook 与 Socket Mode 事件去重。 |
-| `enable_structured_tool_errors` | `true` | 将直接发送失败及常用内置工具失败转为结构化 `isError=True` 结果。 |
+| `enable_progressive_streaming` | `true` | 开启 Slack 原生 Markdown 渲染、12,000 字分片与渐进式流式回复。 |
+| `native_task_cards` | `false` | 开启线程回复内的可选任务进度卡片（不支持时自动降级文本进度）。 |
+| `enable_event_dedup` | `true` | 统一启用 Slack Webhook 与 Socket Mode 的 `event_id` 去重。 |
+| `enable_structured_tool_errors` | `true` | 将直接发送失败及常见内置工具报错转换为结构化 `CallToolResult(isError=True)`。 |
 
-> 修改配置后请重载插件使配置生效。
+> 修改上述任意开关后，在 AstrBot 插件管理页重载插件即可生效。
 
 ## 常见问题
 
-### 热安装或重载后需要重启 AstrBot 吗？
+### 热安装、修改配置或卸载后需要重启 AstrBot 吗？
 
-不需要。插件在加载和初始化时会自动重绑已启动的 Slack 适配器，并在卸载/停用时自动撤回运行期 Hook，恢复 AstrBot 原始行为。
+不需要。插件启动时会自动热绑定已运行的 `SlackAdapter` 实例，并在停用/卸载时安全撤回所有 Hook、恢复原有 `support_streaming_message` 能力标记与事件处理器。
 
-### 为什么频道顶层消息没有使用 `chat.startStream`？
+### 为什么群频道顶层回复没有使用 `chat.startStream`？
 
-Slack 官方原生流式接口（`chat.startStream`）要求在已有线程（`thread_ts`）中发起；因此线程内回复使用原生流式，而频道顶层消息自动使用 `chat.postMessage` + `chat.update` 原地 Markdown 编辑，呈现一致的渐进式输出体验。
+Slack 官方 `chat.startStream` 接口强制要求在已有线程（`thread_ts`）中调用。因此 Better Slack 在线程回复中使用原生流式，在频道顶层回复中使用 `chat.postMessage` + `chat.update` 原地 Markdown 编辑，两端视觉上同样连贯。
 
-### 为什么开了 `native_task_cards` 却看到文本版进度？
+### 可以和包含核心 Bug 修复的 AstrBot 分支/补丁共存吗？
 
-若机器人缺少 Slack 流式卡片权限或当前工作区未启用相关特性，Slack 会拒绝 `task_display_mode="plan"`，插件会自动平滑降级为一条原地更新的文本进度消息，不会影响正常回答。
+可以。插件内的结构化报错 Hook（例如直接发送失败上报、`present_turn` 清理与 `tool_loop_agent_runner` 协调）均做了幂等检测，当底层 AstrBot 已经合入或携带对应修复时不会重复注入报错块。
 
-## 开发与许可证
+## 安全、兼容性与说明
 
-- 代码检查与单元测试：`uv run ruff check . && uv run mypy`
-- 联合宿主环境回归测试：`PYTHONPATH=/path/to/AstrBot pytest tests/`
+- **代数保护与干净卸载**：所有运行时 Hook 均带有独立 generation 标识；插件重载或卸载只会停用自身代数，不粗暴覆盖其他外挂可能包装的同点位 Hook。
+- **异步生成器安全关闭**：在分发 `present_turn`、`InternalAgentSubStage.process` 及工具流时均通过 `async with aclosing(...)` 管理生命周期，避免流式发送报错或用户中止时残留下游生成器与回合锁。
+- **日志脱敏**：进度卡片与流式恢复异常仅记录错误原因，不打印用户对话正文或敏感 Token。
+- **开发与自检**：
+  - 代码规范与类型检查：`uv run ruff check . && uv run mypy`
+  - 对照未改动的 AstrBot 源码运行测试：`PYTHONPATH=/path/to/AstrBot pytest tests/`
 
-本项目采用 [AGPL-3.0](LICENSE) 许可证。
+本项目基于 [AGPL-3.0](LICENSE) 协议开源。

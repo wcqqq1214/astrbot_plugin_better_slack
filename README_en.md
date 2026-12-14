@@ -1,7 +1,7 @@
-<h1 align="center">Better Slack (Markdown, Streaming & Task Cards)</h1>
+<h1 align="center">Better Slack</h1>
 
 <p align="center">
-  Enhance AstrBot's Slack adapter with native Markdown rendering, progressive streaming, opt-in task progress cards, and event deduplication—no core fork required.
+  Upgrade AstrBot's built-in Slack experience without forking core: native Markdown rendering, fence-safe splitting, progressive streaming, opt-in task progress cards, event deduplication, and structured tool errors.
 </p>
 
 <p align="center">
@@ -21,88 +21,115 @@
 </p>
 
 <p align="center">
+  <a href="#before-vs-after">Before vs After</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#native-markdown-and-progressive-streaming">Markdown & Streaming</a> ·
   <a href="#task-progress-cards">Task Cards</a> ·
   <a href="#event-deduplication-and-structured-errors">Dedup & Errors</a> ·
   <a href="#plugin-settings">Plugin Settings</a> ·
-  <a href="#faq">FAQ</a>
+  <a href="#security-compatibility-and-notes">Security & Notes</a>
 </p>
 
 ---
 
-An external runtime-patching plugin for AstrBot's built-in Slack adapter (supporting both Socket Mode and Webhook Mode). Once enabled, it automatically upgrades existing and new Slack adapters and cleanly restores upstream AstrBot behavior when disabled or unloaded. Requires **AstrBot 4.30.0+**.
+Better Slack is a runtime-patching plugin for **AstrBot ≥ 4.30.0** supporting both **Socket Mode** and **Webhook Mode**. Once enabled, it hot-rebinds live Slack adapters as well as newly created instances, and cleanly restores upstream AstrBot behavior when disabled or unloaded.
+
+## Before vs After
+
+| Capability | Built-in Slack Adapter | Better Slack |
+| --- | --- | --- |
+| **Markdown rendering** | Uses `section.mrkdwn`; nested lists and standard Markdown often lose structure | Native `markdown_text` / `markdown` blocks preserving nested lists, quotes, links, and `<@U...>` mentions |
+| **Long replies & code fences** | Fails with `invalid_blocks` or truncates past ~3,000 chars | Paragraph/line-aware splitting under 12,000 chars; split code fences close cleanly and reopen next chunk |
+| **Streaming delivery** | Streaming disabled (`support_streaming_message=False`); waits for full response | Native `chat.startStream` in threads; `chat.update` in-place edits for top-level channel messages and fallback workspaces |
+| **Tool progress visibility** | No progress indicator during multi-step tool runs | Opt-in `native_task_cards` (`plan` cards) with automatic compact text fallback; isolated from answer delivery |
+| **Duplicate delivery protection** | Slack 3s retry or concurrent events trigger duplicate replies | Unified `event_id` deduplication across Webhook & Socket Mode (`503` while in flight, lock release on failure) |
+| **Tool failure accuracy** | Direct send or computer-tool failures often look like plain strings, misleading the model | Converts failures into `CallToolResult(isError=True)` so both the LLM and task cards reflect real status |
 
 ## Quick start
 
-### Installation
+### 1. Installation
 
 1. Install this repository from **Plugins → Install Plugin** in AstrBot WebUI, or place it under `data/plugins/astrbot_plugin_better_slack`.
-2. Enable the plugin—running Slack adapters are rebound automatically without restarting AstrBot or patching core files.
+2. Enable the plugin—no core edits or AstrBot restart required; already-running Slack adapters are upgraded immediately.
 3. For progressive streaming replies, make sure **Streaming Response (`streaming_response`)** is enabled in AstrBot's conversation settings.
 
-### Enabling task progress cards (optional)
+### 2. Enabling task progress cards (optional)
 
-Task progress cards are opt-in and appear in existing Slack thread replies (`thread_ts`):
+Task progress cards are opt-in and appear inside existing Slack thread replies (`thread_ts`):
 
-- Turn on **Enable Slack task progress cards (`native_task_cards`)** in plugin settings and reload the plugin; or
-- Enable `slack_native_task_cards` in your Slack platform configuration.
+- **Plugin settings (recommended)**: enable **Enable Slack task progress cards (`native_task_cards`)** and reload the plugin; or
+- **Platform config**: enable `slack_native_task_cards` in your Slack platform settings.
 
 > [!NOTE]
-> Workspaces with Slack streaming/plan card support render native `plan` task cards. When native cards are unsupported, the plugin falls back to updating a single text progress message in place.
+> Workspaces with Slack streaming/plan card permissions render native `plan` cards. When native cards are declined by the workspace, Better Slack automatically switches to updating one compact text progress message in place without delaying the reply.
+
+<details>
+<summary>Slack App scopes and workspace compatibility</summary>
+
+| Feature | Required Slack permissions / conditions | Notes |
+| --- | --- | --- |
+| Native Markdown, splitting, channel in-place streaming, dedup | Standard bot scopes (`chat:write`, etc.) | **Works on Slack Free workspaces out of the box**; no paid Slack plan required |
+| Native thread streams (`chat.startStream`) | Slack Agents & AI Apps + `chat:write` + existing `thread_ts` | Unsupported capability errors are cached per `AsyncWebClient` and automatically fall back to `chat.update` edits |
+| Native `plan` task progress cards | Workspace support for `task_display_mode="plan"` + existing `thread_ts` | Smoothly degrades to one in-place `chat.update` text checklist if rejected |
+
+</details>
 
 ## Native Markdown and progressive streaming
 
-- **Native Markdown rendering**: Sends text using Slack's `markdown_text` / `markdown` blocks, preserving nested bullet/numbered lists, inline code, links, and `<@U...>` user mentions without `mrkdwn` mangling.
-- **12,000-character fence-safe splitting**: Long replies split at paragraph and line boundaries under Slack's 12,000-character limit. Code fences (` ``` ` / ` ~~~ `) split across messages are closed cleanly and reopened in the next chunk with indentation intact.
-- **Mixed media & safe fallbacks**: Interleaves Markdown blocks with uploaded/remote images in original component order. On `no_text` rejections (e.g. a bare `#` heading), only the rejected segment falls back to literal text (`mrkdwn=False`); network timeouts or ambiguous failures never trigger blind retries.
-- **Native thread streams + channel edits**:
-  - Uses `chat.startStream` / `chat.appendStream` / `chat.stopStream` inside existing threads, caching app-level capability rejections per `AsyncWebClient` and falling back to `chat.postMessage` / `chat.update`.
-  - Flushes paused generation every 1.5s, and seals active text streams while preserving thread routing before direct tool messages or media sends.
+- **Native Markdown semantics**: Sends replies via `markdown_text` and `markdown` blocks, preserving nested bullet/numbered lists, blockquotes, inline code, links, and `<@U...>` user mentions.
+- **Fence-safe 12,000-character splitting**: Splits long text and code at paragraph and newline boundaries under Slack's 12,000-character limit. Code fences (` ``` ` / ` ~~~ `) split across messages are closed at the end of a chunk and reopened in the next with indentation intact.
+- **Safe fallbacks only**: Interleaves Markdown blocks with images in original order. On Slack `no_text` rejections (e.g., an empty `#` heading), only the rejected chunk falls back to literal text (`mrkdwn=False`); network timeouts or ambiguous failures never trigger blind resends.
+- **Stream & tool ordering**:
+  - Flushes paused generation every `1.5s`;
+  - Seals active text streams under a lock and preserves `thread_ts` before `send_message_to_user` or direct media sends, then resumes cleanly afterwards.
 
 ## Task progress cards
 
-- **Native `plan` cards**: Displays live tool execution status (`in_progress` → `complete` / `error`) inside threaded streaming replies.
+- **Live `plan` status tracking**: Renders an `AstrBot 工具进度` card in threaded streaming replies, updating each tool from `in_progress` to `complete` or `error` while excluding internal progress frames from conversation trace outlines.
 - **Isolated from answer delivery**:
-  - Progress requests use an isolated 3s timeout with SDK retries disabled. Failures, rate limits, or stalls never block tool execution or suppress the final answer, and logged warnings omit sensitive payload details.
-  - Automatically renews expired card streams (`message_not_in_streaming_state`) once, and marks unfinished tasks as unconfirmed on cancellation or interruption.
-- **Compact text fallback**: When `task_display_mode="plan"` is rejected, edits one fallback progress message in place and summarizes older items once more than 8 tools run.
+  - Progress API requests use a dedicated **3s timeout** with SDK retries disabled; failures, rate limits, or timeouts are coalesced/skipped with sanitized warnings and never block tool execution or suppress final answers.
+  - Expired streams (`message_not_in_streaming_state`) renew automatically once; cancelled or interrupted turns seal unfinished items cleanly (`（状态未确认）`).
+  - Text fallback compacts older completed items into summary counts once more than 8 tools execute.
 
 ## Event deduplication and structured errors
 
 - **Webhook & Socket Mode dedup**: Tracks in-flight and recently seen Slack `event_id` values (up to 10,000 entries, 600s TTL).
-  - Duplicate Webhook deliveries while the original event is still processing return HTTP `503` so Slack preserves retries;
-  - Failed conversions/enqueues or cancellations release the pending lock so subsequent retries succeed.
-- **Structured tool errors**: Converts direct delivery failures (`tool_direct_result`), `send_message_to_user` failures, and common built-in computer tool failures (Shell / Python / FS) into `CallToolResult(isError=True)` so both the model and task progress cards accurately reflect tool failures.
+  - Duplicate Webhook deliveries while the original event is still converting/enqueueing return HTTP `503` so Slack preserves retries;
+  - Failed conversions/enqueues or cancellations release the pending lock immediately so retries are not dropped.
+- **Structured tool errors (`isError=True`)**: Converts direct delivery failures (`tool_direct_result`), `send_message_to_user` failures, and built-in computer tool failures (Shell / Python / FS) into `CallToolResult(isError=True)`, preventing bogus success placeholders and keeping both the model and task cards accurate.
 
 ## Plugin settings
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `enable_progressive_streaming` | `true` | Enable Slack native Markdown rendering and progressive streaming. |
-| `native_task_cards` | `false` | Show opt-in task progress cards in threaded Slack replies (with in-place text fallback). |
+| `enable_progressive_streaming` | `true` | Enable Slack native Markdown rendering, 12k splitting, and progressive streaming. |
+| `native_task_cards` | `false` | Show opt-in task progress cards in threaded Slack replies (with text fallback). |
 | `enable_event_dedup` | `true` | Deduplicate Slack Webhook and Socket Mode `event_id` deliveries. |
 | `enable_structured_tool_errors` | `true` | Surface direct-send and computer/message tool failures as structured `isError=True` results. |
 
-> Reload the plugin after changing settings.
+> Reload the plugin after updating settings.
 
 ## FAQ
 
-### Do I need to restart AstrBot after installing or reloading?
+### Do I need to restart AstrBot after hot-installing, changing settings, or uninstalling?
 
-No. On `initialize()`, the plugin automatically rebinds already-running `SlackAdapter` instances, and `terminate()` deactivates all runtime hooks so AstrBot reverts to upstream behavior.
+No. `initialize()` automatically rebinds live `SlackAdapter` instances, and `terminate()` deactivates all runtime hooks and restores original `support_streaming_message` flags and event handlers.
 
 ### Why don't top-level channel messages use `chat.startStream`?
 
-Slack's native streaming API requires a thread (`thread_ts`). Top-level channel messages automatically use `chat.postMessage` + `chat.update` in-place Markdown edits for the same progressive experience.
+Slack's native streaming API requires a thread (`thread_ts`). Top-level channel messages automatically use `chat.postMessage` + `chat.update` in-place Markdown edits for the same progressive output experience.
 
-### Why did I get a text progress message instead of a native card?
+### Can Better Slack coexist with upstream AstrBot core bug fixes?
 
-If the workspace or Slack app lacks native `plan` card support, Slack rejects `task_display_mode="plan"` and the plugin falls back smoothly to editing one text progress message in place without interrupting the reply.
+Yes. Hooks such as direct-send failure reporting, `present_turn` cleanup, and `tool_loop_agent_runner` coordination check whether AstrBot core already emitted a structured error and avoid duplicate error blocks.
 
-## Development and license
+## Security, compatibility, and notes
 
-- Lint & type-check: `uv run ruff check . && uv run mypy`
-- Integration tests against AstrBot: `PYTHONPATH=/path/to/AstrBot pytest tests/`
+- **Generation-guarded lifecycle**: Every runtime patch tracks an installation generation so reloading or uninstalling Better Slack only deactivates its own hooks cleanly.
+- **Async generator cleanup**: Wrapped generators (`present_turn`, `InternalAgentSubStage.process`, tool streams) use `async with aclosing(...)` so cancellations and downstream errors release turn locks without leaks.
+- **Sanitized logging**: Task card and stream recovery warnings omit user message contents and credentials.
+- **Development & verification**:
+  - Lint & type-check: `uv run ruff check . && uv run mypy`
+  - Integration tests against unmodified AstrBot: `PYTHONPATH=/path/to/AstrBot pytest tests/`
 
 Licensed under [AGPL-3.0](LICENSE).
