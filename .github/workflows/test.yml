@@ -1,0 +1,118 @@
+name: test
+
+on:
+  pull_request:
+    paths-ignore:
+      - '**.md'
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+
+      - name: Cache uv
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('**/uv.lock') }}
+          restore-keys: |
+            uv-${{ runner.os }}-
+
+      - name: Install uv
+        run: python3.12 -m pip install --disable-pip-version-check "uv==0.9.9"
+
+      - name: Install plugin lint dependencies
+        run: uv sync --frozen
+
+      - name: Lint plugin
+        run: |
+          uv run ruff format --check .
+          uv run ruff check .
+
+      - name: Type-check core modules
+        run: uv run mypy
+
+      - name: Check version references
+        run: python3.12 .github/scripts/release_check.py versions
+
+  integration:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        astrbot: ${{ fromJSON(github.event_name == 'schedule' && '["latest"]' || '["master"]') }}
+    name: integration (AstrBot ${{ matrix.astrbot }})
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: astrbot_plugin_slack_enhanced
+
+      - name: Resolve AstrBot release
+        id: astrbot
+        run: |
+          REF="${{ matrix.astrbot }}"
+          if [ "$REF" = "latest" ]; then
+            REF="$(git ls-remote --tags --refs https://github.com/AstrBotDevs/AstrBot.git 'v*' \
+              | sed 's#.*refs/tags/##' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V | tail -1)"
+          fi
+          echo "Testing against AstrBot $REF"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout AstrBot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: AstrBotDevs/AstrBot
+          ref: ${{ steps.astrbot.outputs.ref }}
+          path: AstrBot
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+
+      - name: Cache uv
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('**/uv.lock') }}
+          restore-keys: |
+            uv-${{ runner.os }}-
+
+      - name: Install uv
+        run: python3.12 -m pip install --disable-pip-version-check "uv==0.9.9"
+
+      - name: Install AstrBot test environment
+        working-directory: AstrBot
+        run: uv sync
+
+      - name: Run plugin tests against AstrBot
+        env:
+          PYTHONPATH: ${{ github.workspace }}/AstrBot
+        run: |
+          "$GITHUB_WORKSPACE/AstrBot/.venv/bin/pytest" \
+            "$GITHUB_WORKSPACE/astrbot_plugin_slack_enhanced/tests"

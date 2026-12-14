@@ -1,0 +1,39 @@
+[project]
+name = "astrbot-plugin-slack-enhanced"
+version = "1.0.0"
+description = "AstrBot plugin: enhance Slack with native Markdown rendering, progressive streaming, opt-in task progress cards, and event deduplication"
+readme = "README.md"
+license = { text = "AGPL-3.0" }
+requires-python = ">=3.12"
+# AstrBot (and its framework dependencies, including slack-sdk and aiohttp)
+# is provided by the AstrBot runtime the plugin runs in.
+dependencies = []
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "mypy>=1.15,<3",
+    "ruff>=0.9,<1",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["E402"]
+
+[tool.mypy]
+files = [
+    "src/slack_markdown.py",
+    "src/slack_stream.py",
+    "src/slack_task_cards.py",
+    "src/runtime.py",
+]
+follow_imports = "skip"
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["astrbot.*", "slack_sdk.*", "starlette.*", "mcp.*", "aiohttp.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
