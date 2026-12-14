@@ -1,4 +1,4 @@
-"""Load and activate the Slack Enhanced plugin against unmodified AstrBot for tests."""
+"""Load and activate the Better Slack plugin against unmodified AstrBot for tests."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
-PACKAGE_NAME = "astrbot_plugin_slack_enhanced"
+PACKAGE_NAME = "astrbot_plugin_better_slack"
 
 
 def _load_plugin_package():
@@ -32,12 +32,12 @@ _plugin_pkg = _load_plugin_package()
 
 
 @pytest.fixture(autouse=True)
-def slack_enhanced_plugin():
+def better_slack_plugin():
     """Activate plugin runtime hooks for each test and restore on teardown."""
-    from astrbot_plugin_slack_enhanced.main import SlackEnhancedPlugin
+    from astrbot_plugin_better_slack.main import BetterSlackPlugin
 
     context = SimpleNamespace(platform_manager=SimpleNamespace(platform_insts=[]))
-    plugin = SlackEnhancedPlugin(
+    plugin = BetterSlackPlugin(
         context,
         config={
             "enable_progressive_streaming": True,
@@ -47,6 +47,6 @@ def slack_enhanced_plugin():
         },
     )
     yield plugin
-    from astrbot_plugin_slack_enhanced.src import runtime
+    from astrbot_plugin_better_slack.src import runtime
 
     runtime.terminate()

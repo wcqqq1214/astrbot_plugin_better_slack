@@ -1,5 +1,5 @@
-"""astrbot_plugin_slack_enhanced: native Markdown, streaming, task cards, and dedup for Slack."""
+"""astrbot_plugin_better_slack: native Markdown, streaming, task cards, and dedup for Slack."""
 
-from .main import SlackEnhancedPlugin
+from .main import BetterSlackPlugin
 
-__all__ = ["SlackEnhancedPlugin"]
+__all__ = ["BetterSlackPlugin"]

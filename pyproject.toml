@@ -1,5 +1,5 @@
 [project]
-name = "astrbot-plugin-slack-enhanced"
+name = "astrbot-plugin-better-slack"
 version = "1.0.0"
 description = "AstrBot plugin: enhance Slack with native Markdown rendering, progressive streaming, opt-in task progress cards, and event deduplication"
 readme = "README.md"

@@ -49,7 +49,7 @@ def stream(request, monkeypatch):
     )
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(
-        "astrbot_plugin_slack_enhanced.src.slack_stream.time",
+        "astrbot_plugin_better_slack.src.slack_stream.time",
         SimpleNamespace(monotonic=lambda: clock.now),
     )
     monkeypatch.setattr(AstrMessageEvent, "send", AsyncMock())
@@ -253,7 +253,7 @@ async def test_stream_failure_recovery_does_not_duplicate_text(
 ):
     sleep = AsyncMock()
     monkeypatch.setattr(
-        "astrbot_plugin_slack_enhanced.src.slack_stream.asyncio.sleep", sleep
+        "astrbot_plugin_better_slack.src.slack_stream.asyncio.sleep", sleep
     )
     failed = False
 
@@ -377,7 +377,7 @@ async def test_stream_closes_on_early_termination(stream, ending):
 async def test_paused_generation_flushes_and_oversized_preserves_fences(
     stream, monkeypatch
 ):
-    monkeypatch.setattr("astrbot_plugin_slack_enhanced.src.slack_stream.time", time)
+    monkeypatch.setattr("astrbot_plugin_better_slack.src.slack_stream.time", time)
     flushed = asyncio.Event()
 
     async def api(method, **kwargs):
@@ -483,7 +483,7 @@ async def test_tool_direct_send_order_inflight_wait_and_failure_stop(
     assert messages == ["Before ", "[image]", "After"]
 
     # Direct send during timed flush waits for flush, and failed flush aborts stream.
-    monkeypatch.setattr("astrbot_plugin_slack_enhanced.src.slack_stream.time", time)
+    monkeypatch.setattr("astrbot_plugin_better_slack.src.slack_stream.time", time)
     updating, release = asyncio.Event(), asyncio.Event()
 
     async def blocking_api(method, **kwargs):

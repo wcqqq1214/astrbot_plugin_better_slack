@@ -68,7 +68,7 @@ jobs:
       - name: Checkout plugin
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          path: astrbot_plugin_slack_enhanced
+          path: astrbot_plugin_better_slack
 
       - name: Resolve AstrBot release
         id: astrbot
@@ -115,4 +115,4 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/AstrBot
         run: |
           "$GITHUB_WORKSPACE/AstrBot/.venv/bin/pytest" \
-            "$GITHUB_WORKSPACE/astrbot_plugin_slack_enhanced/tests"
+            "$GITHUB_WORKSPACE/astrbot_plugin_better_slack/tests"

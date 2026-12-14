@@ -1,4 +1,4 @@
-"""AstrBot entry point for the Slack Enhanced plugin."""
+"""AstrBot entry point for the Better Slack plugin."""
 
 from __future__ import annotations
 
@@ -7,16 +7,16 @@ from astrbot.api.star import Context, Star, register
 
 from .src import runtime
 
-__all__ = ["SlackEnhancedPlugin"]
+__all__ = ["BetterSlackPlugin"]
 
 
 @register(
-    "astrbot_plugin_slack_enhanced",
+    "astrbot_plugin_better_slack",
     "wcqqq1214",
     "为 Slack 提供原生 Markdown、渐进式流式回复、任务进度卡片与事件去重。",
     "1.0.0",
 )
-class SlackEnhancedPlugin(Star):
+class BetterSlackPlugin(Star):
     """Runtime-patching plugin enhancing AstrBot's Slack adapter."""
 
     def __init__(

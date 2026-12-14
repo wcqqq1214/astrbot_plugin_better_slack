@@ -38,9 +38,9 @@ from .slack_markdown import split_slack_markdown
 from .slack_stream import SlackMessageStream, slack_api_request
 from .tool_error_patch import record_direct_send_error
 
-_STATE_ATTR = "_slack_enhanced_slack_patch_state"
+_STATE_ATTR = "_better_slack_slack_patch_state"
 _PENDING_503: ContextVar[list[bool] | None] = ContextVar(
-    "_slack_enhanced_pending_503", default=None
+    "_better_slack_pending_503", default=None
 )
 _BLOCK_FORMAT_ERRORS = {
     "invalid_blocks",
@@ -398,23 +398,23 @@ def rebind_running_adapters(context: Any, *, active: bool) -> None:
             continue
         if active:
             _ensure_adapter_dedup_attrs(inst)
-            if not hasattr(inst, "_slack_enhanced_orig_streaming"):
-                inst._slack_enhanced_orig_streaming = (
+            if not hasattr(inst, "_better_slack_orig_streaming"):
+                inst._better_slack_orig_streaming = (
                     inst.metadata.support_streaming_message
                 )
             inst.metadata.support_streaming_message = (
                 True
                 if SETTINGS.enable_progressive_streaming
-                else inst._slack_enhanced_orig_streaming
+                else inst._better_slack_orig_streaming
             )
             if getattr(inst, "webhook_client", None) is not None:
                 inst.webhook_client.event_handler = inst._handle_webhook_event
             if getattr(inst, "socket_client", None) is not None:
                 inst.socket_client.event_handler = inst._handle_socket_event
         else:
-            if hasattr(inst, "_slack_enhanced_orig_streaming"):
+            if hasattr(inst, "_better_slack_orig_streaming"):
                 inst.metadata.support_streaming_message = (
-                    inst._slack_enhanced_orig_streaming
+                    inst._better_slack_orig_streaming
                 )
 
 
@@ -552,7 +552,7 @@ def install() -> callable:
     def adapter_init(original, self, *args, **kwargs):
         original(self, *args, **kwargs)
         _ensure_adapter_dedup_attrs(self)
-        self._slack_enhanced_orig_streaming = self.metadata.support_streaming_message
+        self._better_slack_orig_streaming = self.metadata.support_streaming_message
         if SETTINGS.enable_progressive_streaming:
             self.metadata.support_streaming_message = True
 
@@ -560,8 +560,8 @@ def install() -> callable:
         meta = original(self)
         if state["active"] and SETTINGS.enable_progressive_streaming:
             meta.support_streaming_message = True
-        elif hasattr(self, "_slack_enhanced_orig_streaming"):
-            meta.support_streaming_message = self._slack_enhanced_orig_streaming
+        elif hasattr(self, "_better_slack_orig_streaming"):
+            meta.support_streaming_message = self._better_slack_orig_streaming
         return meta
 
     async def adapter_send_by_session(original, self, session, message_chain):

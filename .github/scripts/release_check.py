@@ -43,7 +43,7 @@ def versions() -> dict[str, str]:
     found["uv.lock"] = next(
         package["version"]
         for package in lock["package"]
-        if package["name"] == "astrbot-plugin-slack-enhanced"
+        if package["name"] == "astrbot-plugin-better-slack"
     )
     for readme in ("README.md", "README_en.md"):
         text = _read(readme)

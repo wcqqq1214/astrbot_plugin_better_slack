@@ -21,9 +21,9 @@ from mcp.types import CallToolResult, TextContent
 
 from .config_state import SETTINGS
 
-_STATE_ATTR = "_slack_enhanced_tool_error_state"
+_STATE_ATTR = "_better_slack_tool_error_state"
 _DIRECT_SEND_ERROR: ContextVar[list[Exception] | None] = ContextVar(
-    "_slack_enhanced_direct_send_error", default=None
+    "_better_slack_direct_send_error", default=None
 )
 _SHELL_EXIT_RE = re.compile(r"^Command completed with exit code (\d+)\b")
 _NO_RETURN_PLACEHOLDER = (

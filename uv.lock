@@ -71,7 +71,7 @@ wheels = [
 ]
 
 [[package]]
-name = "astrbot-plugin-slack-enhanced"
+name = "astrbot-plugin-better-slack"
 version = "1.0.0"
 source = { virtual = "." }
 

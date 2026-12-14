@@ -25,7 +25,7 @@ from astrbot.core.star.context import Context
 from .config_state import SETTINGS
 from .slack_patch import ensure_event_attrs
 
-_STATE_ATTR = "_slack_enhanced_pipeline_patch_state"
+_STATE_ATTR = "_better_slack_pipeline_patch_state"
 
 
 class _TurnEventProxy:
@@ -238,14 +238,14 @@ def install() -> callable:
             buffer_intermediate_messages=buffer_intermediate_messages,
             context=context,
         )
-        event._slack_enhanced_chains = gen
+        event._better_slack_chains = gen
         try:
             async with aclosing(gen) as outputs:
                 async for chain in outputs:
                     yield chain
         finally:
-            if getattr(event, "_slack_enhanced_chains", None) is gen:
-                event._slack_enhanced_chains = None
+            if getattr(event, "_better_slack_chains", None) is gen:
+                event._better_slack_chains = None
 
     async def internal_process_handler(original, self, event, *args, **kwargs):
         try:
@@ -253,9 +253,9 @@ def install() -> callable:
                 async for item in stages:
                     yield item
         finally:
-            chains = getattr(event, "_slack_enhanced_chains", None)
+            chains = getattr(event, "_better_slack_chains", None)
             if chains is not None:
-                event._slack_enhanced_chains = None
+                event._better_slack_chains = None
                 await chains.aclose()
             if isinstance(event, SlackMessageEvent):
                 event.bind_agent_turn(None)

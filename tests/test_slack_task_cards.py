@@ -50,7 +50,7 @@ def thread_event(monkeypatch):
     event.native_task_cards = True
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(
-        "astrbot_plugin_slack_enhanced.src.slack_stream.time",
+        "astrbot_plugin_better_slack.src.slack_stream.time",
         SimpleNamespace(monotonic=lambda: clock.now),
     )
     monkeypatch.setattr(
@@ -234,7 +234,7 @@ async def test_task_card_failure_does_not_suppress_answer(
 ):
     progress_logger = Mock()
     monkeypatch.setattr(
-        "astrbot_plugin_slack_enhanced.src.slack_task_cards.logger", progress_logger
+        "astrbot_plugin_better_slack.src.slack_task_cards.logger", progress_logger
     )
     requests, failed = [], False
 
@@ -311,11 +311,11 @@ async def test_task_card_timeout_rate_limit_and_renewal(
     thread_event, monkeypatch, mode
 ):
     monkeypatch.setattr(
-        "astrbot_plugin_slack_enhanced.src.slack_task_cards._PROGRESS_REQUEST_TIMEOUT",
+        "astrbot_plugin_better_slack.src.slack_task_cards._PROGRESS_REQUEST_TIMEOUT",
         0.05,
     )
     monkeypatch.setattr(
-        "astrbot_plugin_slack_enhanced.src.slack_task_cards.time",
+        "astrbot_plugin_better_slack.src.slack_task_cards.time",
         SimpleNamespace(monotonic=lambda: thread_event.clock.now),
     )
     requests, starts = [], []

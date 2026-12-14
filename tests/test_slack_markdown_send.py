@@ -240,7 +240,7 @@ async def test_slack_rate_limit_retries_once_and_pipeline_mention(
     client.api_call.side_effect = [SlackApiError("Rate limited", resp), {"ok": True}]
     sleep = AsyncMock()
     monkeypatch.setattr(
-        "astrbot_plugin_slack_enhanced.src.slack_stream.asyncio.sleep", sleep
+        "astrbot_plugin_better_slack.src.slack_stream.asyncio.sleep", sleep
     )
     await slack_event.send(
         MessageChain([Plain("Hi"), Image.fromURL("https://example.com/i.png")])

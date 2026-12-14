@@ -31,7 +31,7 @@ def ingress(request, monkeypatch):
     adapter.web_client.api_call = AsyncMock(return_value={"ok": True, "ts": "2"})
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(
-        "astrbot_plugin_slack_enhanced.src.slack_patch.time",
+        "astrbot_plugin_better_slack.src.slack_patch.time",
         SimpleNamespace(monotonic=lambda: clock.now, time=lambda: 1.0),
     )
     monkeypatch.setattr(AstrMessageEvent, "send", AsyncMock())

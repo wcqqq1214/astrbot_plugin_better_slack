@@ -1,4 +1,4 @@
-"""Lifecycle coordinator for Slack enhanced runtime patches."""
+"""Lifecycle coordinator for Better Slack runtime patches."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ async def initialize(context: Any) -> None:
     _CONTEXT = context
     slack_patch.rebind_running_adapters(context, active=True)
     logger.info(
-        "Slack Enhanced runtime hooks ready: progressive streaming, task cards, event dedup, tool errors."
+        "Better Slack runtime hooks ready: progressive streaming, task cards, event dedup, tool errors."
     )
 
 
@@ -47,7 +47,7 @@ def terminate() -> None:
         try:
             remove()
         except Exception:  # noqa: BLE001
-            logger.warning("Failed to remove Slack Enhanced hook.", exc_info=True)
+            logger.warning("Failed to remove Better Slack hook.", exc_info=True)
     if _CONTEXT is not None:
         try:
             slack_patch.rebind_running_adapters(_CONTEXT, active=False)

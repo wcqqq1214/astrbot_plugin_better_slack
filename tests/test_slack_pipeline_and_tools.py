@@ -69,7 +69,7 @@ def dispatch(monkeypatch, tmp_path):
         AsyncMock(return_value=tmp_path),
     )
     monkeypatch.setattr(
-        "astrbot_plugin_slack_enhanced.src.slack_stream.time",
+        "astrbot_plugin_better_slack.src.slack_stream.time",
         SimpleNamespace(monotonic=lambda: 0.0),
     )
     image = tmp_path / "image.png"
@@ -231,10 +231,10 @@ async def test_internal_agent_sub_stage_closes_present_turn_on_failure(monkeypat
             await stages.__anext__()
             chunk = await event.get_result().async_stream.__anext__()
             assert chunk.chain[0].text == "Before"
-            assert event._slack_enhanced_chains is not None
+            assert event._better_slack_chains is not None
             assert event._agent_turn is not None
         await asyncio.wait_for(step_closed.wait(), timeout=2)
-        assert event._slack_enhanced_chains is None
+        assert event._better_slack_chains is None
         assert event._agent_turn is None
     finally:
         await session.close()

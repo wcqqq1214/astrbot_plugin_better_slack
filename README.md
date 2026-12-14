@@ -1,19 +1,19 @@
-<h1 align="center">Slack 增强（流式回复与任务卡片）</h1>
+<h1 align="center">Better Slack — Slack 体验增强插件</h1>
 
 <p align="center">
   为 AstrBot 的 Slack 适配器提供原生 Markdown 渲染、渐进式流式回复、可选任务进度卡片与事件去重，无需修改主仓库代码。
 </p>
 
 <p align="center">
-  <a href="https://github.com/wcqqq1214/astrbot_plugin_slack_enhanced/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/version-1.0.0-4A154B?style=flat-square&logo=slack&logoColor=white" alt="Version 1.0.0"></a>
-  <a href="https://github.com/wcqqq1214/astrbot_plugin_slack_enhanced/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/wcqqq1214/astrbot_plugin_slack_enhanced/test.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=tests" alt="Tests"></a>
+  <a href="https://github.com/wcqqq1214/astrbot_plugin_better_slack/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/version-1.0.0-4A154B?style=flat-square&logo=slack&logoColor=white" alt="Version 1.0.0"></a>
+  <a href="https://github.com/wcqqq1214/astrbot_plugin_better_slack/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/wcqqq1214/astrbot_plugin_better_slack/test.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=tests" alt="Tests"></a>
   <a href="https://github.com/AstrBotDevs/AstrBot"><img src="https://img.shields.io/badge/AstrBot-%E2%89%A54.30.0-0EA5E9?style=flat-square" alt="AstrBot ≥ 4.30.0"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-%E2%89%A53.12-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python ≥ 3.12"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-64748B?style=flat-square" alt="License: AGPL-3.0"></a>
 </p>
 
 <p align="center">
-  <img src="https://count.getloli.com/get/@astrbot_plugin_slack_enhanced?theme=moebooru" alt="仓库访问计数">
+  <img src="https://count.getloli.com/get/@astrbot_plugin_better_slack?theme=moebooru" alt="仓库访问计数">
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@
 
 ### 安装与生效
 
-1. 在 AstrBot 管理面板 **插件 → 安装插件** 中导入本仓库，或将项目放入 `data/plugins/astrbot_plugin_slack_enhanced`。
+1. 在 AstrBot 管理面板 **插件 → 安装插件** 中导入本仓库，或将项目放入 `data/plugins/astrbot_plugin_better_slack`。
 2. 启用插件后无需修改主仓库代码，已运行的 Slack 平台实例会自动热绑定。
 3. 如需体验原生流式回复，请确保在 AstrBot **配置 → 对话设置** 中开启 **流式输出（streaming_response）**。
 

@@ -1,19 +1,19 @@
-<h1 align="center">Slack Enhanced (Streaming & Task Cards)</h1>
+<h1 align="center">Better Slack (Markdown, Streaming & Task Cards)</h1>
 
 <p align="center">
   Enhance AstrBot's Slack adapter with native Markdown rendering, progressive streaming, opt-in task progress cards, and event deduplication—no core fork required.
 </p>
 
 <p align="center">
-  <a href="https://github.com/wcqqq1214/astrbot_plugin_slack_enhanced/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/version-1.0.0-4A154B?style=flat-square&logo=slack&logoColor=white" alt="Version 1.0.0"></a>
-  <a href="https://github.com/wcqqq1214/astrbot_plugin_slack_enhanced/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/wcqqq1214/astrbot_plugin_slack_enhanced/test.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=tests" alt="Tests"></a>
+  <a href="https://github.com/wcqqq1214/astrbot_plugin_better_slack/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/version-1.0.0-4A154B?style=flat-square&logo=slack&logoColor=white" alt="Version 1.0.0"></a>
+  <a href="https://github.com/wcqqq1214/astrbot_plugin_better_slack/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/wcqqq1214/astrbot_plugin_better_slack/test.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=tests" alt="Tests"></a>
   <a href="https://github.com/AstrBotDevs/AstrBot"><img src="https://img.shields.io/badge/AstrBot-%E2%89%A54.30.0-0EA5E9?style=flat-square" alt="AstrBot ≥ 4.30.0"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-%E2%89%A53.12-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python ≥ 3.12"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-64748B?style=flat-square" alt="License: AGPL-3.0"></a>
 </p>
 
 <p align="center">
-  <img src="https://count.getloli.com/get/@astrbot_plugin_slack_enhanced?theme=moebooru" alt="Repository visitor counter">
+  <img src="https://count.getloli.com/get/@astrbot_plugin_better_slack?theme=moebooru" alt="Repository visitor counter">
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@ An external runtime-patching plugin for AstrBot's built-in Slack adapter (suppor
 
 ### Installation
 
-1. Install this repository from **Plugins → Install Plugin** in AstrBot WebUI, or place it under `data/plugins/astrbot_plugin_slack_enhanced`.
+1. Install this repository from **Plugins → Install Plugin** in AstrBot WebUI, or place it under `data/plugins/astrbot_plugin_better_slack`.
 2. Enable the plugin—running Slack adapters are rebound automatically without restarting AstrBot or patching core files.
 3. For progressive streaming replies, make sure **Streaming Response (`streaming_response`)** is enabled in AstrBot's conversation settings.
 

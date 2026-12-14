@@ -15,8 +15,8 @@ from astrbot.core.platform.sources.slack.client import (
     SlackWebhookClient,
 )
 from astrbot.core.platform.sources.slack.slack_adapter import SlackAdapter
-from astrbot_plugin_slack_enhanced.main import SlackEnhancedPlugin
-from astrbot_plugin_slack_enhanced.src import runtime
+from astrbot_plugin_better_slack.main import BetterSlackPlugin
+from astrbot_plugin_better_slack.src import runtime
 
 
 @pytest.mark.asyncio
@@ -51,7 +51,7 @@ async def test_hot_install_rebinds_running_adapter_and_uninstall_restores():
 
     # Load & initialize plugin: running adapter upgrades immediately.
     ctx = SimpleNamespace(platform_manager=SimpleNamespace(platform_insts=[adapter]))
-    plugin = SlackEnhancedPlugin(
+    plugin = BetterSlackPlugin(
         ctx,
         config={
             "enable_progressive_streaming": True,
@@ -81,7 +81,7 @@ async def test_hot_install_rebinds_running_adapter_and_uninstall_restores():
     adapter.web_client.api_call.reset_mock()
 
     # Reload idempotency: configuring a second generation keeps hooks active once.
-    plugin2 = SlackEnhancedPlugin(ctx, config={"enable_progressive_streaming": True})
+    plugin2 = BetterSlackPlugin(ctx, config={"enable_progressive_streaming": True})
     await plugin2.initialize()
     assert adapter.meta().support_streaming_message is True
 
