@@ -120,10 +120,13 @@ def install() -> callable:
 
     async def execute_local(original, cls, tool, run_context, **tool_args):
         errors: list[Exception] = []
+        saw_error_result = False
         token = _DIRECT_SEND_ERROR.set(errors)
         try:
             async for item in original(tool, run_context, **tool_args):
-                if item is None and errors:
+                if isinstance(item, CallToolResult) and item.isError:
+                    saw_error_result = True
+                if item is None and errors and not saw_error_result:
                     yield CallToolResult(
                         isError=True,
                         content=[

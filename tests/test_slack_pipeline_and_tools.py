@@ -255,3 +255,49 @@ async def test_tool_error_patch_wraps_python_error():
     assert isinstance(result, CallToolResult)
     assert result.isError is True
     assert "ZeroDivisionError" in result.content[0].text
+
+
+@pytest.mark.asyncio
+async def test_execute_local_avoids_duplicate_error_when_core_already_reports(
+    monkeypatch,
+):
+    from astrbot.core.agent.tool import FunctionTool
+    from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
+    from astrbot_plugin_better_slack.src import tool_error_patch
+    from mcp.types import TextContent
+
+    core_err = CallToolResult(
+        isError=True,
+        content=[
+            TextContent(
+                type="text", text="Direct tool delivery failed or is unconfirmed: boom"
+            )
+        ],
+    )
+
+    async def fake_orig(*args, **kwargs):
+        tool_error_patch.record_direct_send_error(RuntimeError("boom"))
+        yield core_err
+        yield None
+
+    state = getattr(FunctionToolExecutor, tool_error_patch._STATE_ATTR)
+    orig_exec = state["execute_local"]
+
+    async def checked_handler(original, cls, tool, run_context, **tool_args):
+        async for item in orig_exec(fake_orig, cls, tool, run_context, **tool_args):
+            yield item
+
+    monkeypatch.setitem(state, "execute_local", checked_handler)
+    tool = FunctionTool(
+        name="dummy",
+        description="dummy",
+        parameters={"type": "object", "properties": {}},
+        handler=AsyncMock(return_value=None),
+    )
+    items = [
+        item
+        async for item in FunctionToolExecutor._execute_local(
+            tool, SimpleNamespace(context=SimpleNamespace())
+        )
+    ]
+    assert items == [core_err, None]
