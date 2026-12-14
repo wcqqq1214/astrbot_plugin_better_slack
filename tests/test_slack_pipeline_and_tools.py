@@ -1,0 +1,257 @@
+"""Verify Context.send_message routing, InternalAgentSubStage cleanup, and tool error wrapping."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, Mock
+
+import pytest
+from astrbot.api.event import MessageChain
+from astrbot.api.message_components import Plain
+from astrbot.api.platform import (
+    AstrBotMessage,
+    MessageMember,
+    MessageType,
+    PlatformMetadata,
+)
+from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+    python as computer_python,
+)
+from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
+from astrbot.core.config.default import DEFAULT_CONFIG
+from astrbot.core.pipeline.process_stage.method.agent_sub_stages import internal
+from astrbot.core.platform.astr_message_event import (
+    current_message_event,
+    event_context,
+)
+from astrbot.core.platform.sources.slack.slack_adapter import SlackAdapter
+from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
+from astrbot.core.star.context import Context
+from mcp.types import CallToolResult
+from slack_sdk.web.async_client import AsyncWebClient
+
+
+@pytest.fixture
+def dispatch(monkeypatch, tmp_path):
+    client = AsyncWebClient(token="xoxb-test")
+    client.api_call = AsyncMock(return_value={"ok": True, "ts": "1.0"})
+    client.files_upload_v2 = AsyncMock(
+        return_value={
+            "ok": True,
+            "files": [{"url_private": "https://example.com/image.png"}],
+        }
+    )
+    adapter = object.__new__(SlackAdapter)
+    adapter.web_client = client
+    adapter.metadata = PlatformMetadata(name="slack", id="slack", description="Slack")
+    message = AstrBotMessage()
+    message.type = MessageType.GROUP_MESSAGE
+    message.group_id = "C123"
+    message.session_id = "C123"
+    message.message_str = "test"
+    message.sender = MessageMember(user_id="U123", nickname="Tester")
+    message.raw_message = {"channel": "C123", "team": "T123", "thread_ts": "0.1"}
+    event = SlackMessageEvent("test", message, adapter.metadata, "C123", client)
+    event.role = "admin"
+    monkeypatch.setattr(event.trace, "record", Mock())
+    context = Context.__new__(Context)
+    context.platform_manager = SimpleNamespace(platform_insts=[adapter])
+    context.get_config = lambda umo: {
+        "provider_settings": {"computer_use_runtime": "local"},
+        "provider_ltm_settings": {"group_message_history_enable": True},
+    }
+    history = AsyncMock()
+    context.message_history_manager = SimpleNamespace(insert_message_chain=history)
+    monkeypatch.setattr("astrbot.core.utils.metrics.Metric.upload", AsyncMock())
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tools.message_tools.workspace_root_for_context",
+        AsyncMock(return_value=tmp_path),
+    )
+    monkeypatch.setattr(
+        "astrbot_plugin_slack_enhanced.src.slack_stream.time",
+        SimpleNamespace(monotonic=lambda: 0.0),
+    )
+    image = tmp_path / "image.png"
+    image.write_bytes(b"image fixture")
+    return SimpleNamespace(
+        event=event,
+        context=context,
+        client=client,
+        history=history,
+        tool=SendMessageToUserTool(),
+        wrapper=SimpleNamespace(
+            context=SimpleNamespace(
+                event=event, context=context, _output_turn=None, send_to_user=True
+            )
+        ),
+        messages=[
+            {"type": "plain", "text": "Before image"},
+            {"type": "image", "path": str(image)},
+            {"type": "plain", "text": "After image"},
+        ],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True], ids=["static", "streaming"])
+async def test_send_message_tool_preserves_thread_and_stream_order(dispatch, streaming):
+    d = dispatch
+
+    async def chunks():
+        if streaming:
+            yield MessageChain([Plain("Opening")])
+            yield MessageChain([Plain(" tail")])
+        result = await d.tool.call(d.wrapper, messages=d.messages)
+        assert result == "Message sent to session slack:GroupMessage:C123"
+        if streaming:
+            yield MessageChain([Plain("Final")])
+
+    with event_context(d.event):
+        if streaming:
+            await asyncio.wait_for(d.event.send_streaming(chunks()), timeout=3)
+        else:
+            async for _ in chunks():
+                pass
+
+    calls = d.client.api_call.await_args_list
+    assert [call.args[0] for call in calls] == (
+        [
+            "chat.startStream",
+            "chat.appendStream",
+            "chat.stopStream",
+            "chat.postMessage",
+            "chat.startStream",
+            "chat.stopStream",
+        ]
+        if streaming
+        else ["chat.postMessage"]
+    )
+    assert all(
+        call.kwargs["json"]["thread_ts"] == "0.1"
+        for call in calls
+        if call.args[0] in {"chat.postMessage", "chat.startStream"}
+    )
+    d.history.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_send_message_tool_failure_does_not_fallback_or_record_history(dispatch):
+    d = dispatch
+    d.client.api_call.side_effect = TimeoutError("Delivery unknown")
+    with event_context(d.event):
+        result = await d.tool.call(d.wrapper, messages=d.messages)
+    assert isinstance(result, CallToolResult)
+    assert result.isError is True
+    assert result.content[0].text.startswith("error: failed to send message")
+    d.client.api_call.assert_awaited_once()
+    assert d.client.api_call.await_args.kwargs["json"]["thread_ts"] == "0.1"
+    d.history.assert_not_awaited()
+    assert (
+        not d.event._execution_active
+        and current_message_event.get() is None
+        and d.event._stream is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_internal_agent_sub_stage_closes_present_turn_on_failure(monkeypatch):
+    from contextlib import aclosing
+    from copy import deepcopy
+
+    from astrbot.core.agent.events import TextDelta, TurnResult
+    from astrbot.core.agent.runtime import AgentInput, AgentPermissions, AgentSession
+
+    config = deepcopy(DEFAULT_CONFIG)
+    config["provider_settings"]["streaming_response"] = True
+    plugin_ctx = MagicMock()
+    plugin_ctx.get_config.return_value = config
+    plugin_ctx.get_locale = AsyncMock(return_value="zh-CN")
+
+    client = AsyncWebClient(token="xoxb-test")
+    message = AstrBotMessage()
+    message.type = MessageType.GROUP_MESSAGE
+    message.group_id = "C123"
+    message.session_id = "C123"
+    message.message_str = "hello"
+    message.message = [Plain("hello")]
+    message.sender = MessageMember(user_id="U123", nickname="Tester")
+    message.raw_message = {"channel": "C123", "team": "T123", "thread_ts": "0.1"}
+    event = SlackMessageEvent(
+        "hello",
+        message,
+        PlatformMetadata(
+            name="slack",
+            id="slack",
+            description="Slack",
+            support_streaming_message=True,
+        ),
+        "C123",
+        client,
+    )
+    event.send_typing = AsyncMock()
+    event.stop_typing = AsyncMock()
+
+    step_closed = asyncio.Event()
+
+    class HangingSession(AgentSession):
+        async def execute_turn(self, turn):
+            try:
+                turn.emit(TextDelta(message_id="reply", part_index=0, text="Before"))
+                await asyncio.Event().wait()
+                return TurnResult()
+            finally:
+                step_closed.set()
+
+        async def history(self):
+            return []
+
+    session = HangingSession("conv", event.unified_msg_origin)
+    runtime = SimpleNamespace(
+        active_turn=lambda umo: None,
+        open_session=AsyncMock(return_value=session),
+    )
+    ctx = SimpleNamespace(
+        astrbot_config=config,
+        plugin_manager=SimpleNamespace(context=plugin_ctx),
+        agent_runtimes={"astrbot": runtime},
+    )
+    monkeypatch.setattr(
+        internal,
+        "prepare_agent_input",
+        AsyncMock(return_value=AgentInput(event, AgentPermissions())),
+    )
+    monkeypatch.setattr(internal, "admit_agent_input", AsyncMock(return_value=True))
+
+    stage = internal.InternalAgentSubStage()
+    await stage.initialize(ctx)
+
+    try:
+        async with aclosing(stage.process(event, "")) as stages:
+            await stages.__anext__()
+            chunk = await event.get_result().async_stream.__anext__()
+            assert chunk.chain[0].text == "Before"
+            assert event._slack_enhanced_chains is not None
+            assert event._agent_turn is not None
+        await asyncio.wait_for(step_closed.wait(), timeout=2)
+        assert event._slack_enhanced_chains is None
+        assert event._agent_turn is None
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_tool_error_patch_wraps_python_error():
+    ctx = SimpleNamespace(event=SimpleNamespace(_has_send_oper=False))
+    result = await computer_python.handle_result(
+        {
+            "data": {
+                "error": "ZeroDivisionError: division by zero",
+                "output": {"text": ""},
+            }
+        },
+        ctx,
+    )
+    assert isinstance(result, CallToolResult)
+    assert result.isError is True
+    assert "ZeroDivisionError" in result.content[0].text
