@@ -263,7 +263,7 @@ def install() -> callable:
     async def send_message_handler(
         original,
         self,
-        session: MessageSession,
+        session: str | MessageSession,
         message_chain: MessageChain,
     ) -> bool:
         if not SETTINGS.enable_progressive_streaming:
@@ -283,6 +283,8 @@ def install() -> callable:
         ):
             return await original(self, session, message_chain)
 
+        if isinstance(session, str):
+            session = MessageSession.from_str(session)
         for platform in self.platform_manager.platform_insts:
             if platform.meta().id == session.platform_name:
                 if platform.meta().name != "slack":

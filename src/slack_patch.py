@@ -9,7 +9,6 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, nullcontext
 from contextvars import ContextVar
 from functools import wraps
-from pathlib import Path
 from typing import Any
 
 from astrbot.api import logger
@@ -22,6 +21,7 @@ from astrbot.api.message_components import (
     Plain,
     Record,
     Reply,
+    Video,
 )
 from astrbot.api.platform import Platform
 from astrbot.core.config.default import CONFIG_METADATA_2
@@ -29,6 +29,7 @@ from astrbot.core.platform.register import platform_registry
 from astrbot.core.platform.sources.slack.client import SlackWebhookClient
 from astrbot.core.platform.sources.slack.slack_adapter import SlackAdapter
 from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
+from astrbot.core.utils.media_utils import MediaResolver
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 from starlette.responses import Response
@@ -101,7 +102,7 @@ async def _parse_slack_blocks(
     plain_texts: set[str] | None = None,
     thread_ts: str | None = None,
 ):
-    """Build Slack blocks and upload audio to the destination conversation."""
+    """Build Slack blocks and upload audio and video to the destination conversation."""
     blocks = []
     text_content = ""
     fallback_text = ""
@@ -115,23 +116,32 @@ async def _parse_slack_blocks(
             fallback_text += segment.text
         elif isinstance(segment, At):
             text_content += f"<@{segment.qq}>"
-        elif isinstance(segment, Record):
+        elif isinstance(segment, (Record, Video)):
             try:
                 if not channel_id:
-                    raise ValueError("Slack audio upload requires a destination.")
-                path = Path(await segment.convert_to_file_path())
+                    raise ValueError("Slack media upload requires a destination.")
                 if channel_id.startswith(("U", "W")):
                     response = await web_client.conversations_open(users=channel_id)
                     channel_id = response["channel"]["id"]
-                response = await web_client.files_upload_v2(
-                    file=await asyncio.to_thread(path.read_bytes),
-                    filename=path.name,
-                    channel=channel_id,
-                    **({"thread_ts": thread_ts} if thread_ts else {}),
+                audio = isinstance(segment, Record)
+                media = MediaResolver(
+                    await segment._resolve_file_source(),
+                    media_type="audio" if audio else "video",
                 )
+                async with media.as_path(
+                    target_format="wav" if audio else None
+                ) as resolved:
+                    response = await web_client.files_upload_v2(
+                        file=await asyncio.to_thread(resolved.path.read_bytes),
+                        filename=resolved.path.name,
+                        channel=channel_id,
+                        **({"thread_ts": thread_ts} if thread_ts else {}),
+                    )
                 if not response["ok"]:
-                    raise RuntimeError(response.get("error", "Audio upload failed"))
-            except Exception:  # noqa: BLE001
+                    raise RuntimeError(response.get("error", "Media upload failed"))
+            except Exception:
+                if isinstance(segment, Video):
+                    raise
                 logger.warning("Slack audio upload failed.", exc_info=True)
                 if segment.text not in plain_texts:
                     text_content += segment.text or "[Audio]"
@@ -252,7 +262,7 @@ async def _send_message_enhanced(
     chains = []
     start = 0
     for index, segment in enumerate(message.chain):
-        if isinstance(segment, Record):
+        if isinstance(segment, (Record, Video)):
             if start < index:
                 chains.append(message.derive(message.chain[start:index]))
             chains.append(message.derive([segment]))
@@ -685,6 +695,8 @@ def install() -> callable:
     handlers = {
         "active": True,
         "generation": generation,
+        "settings": SETTINGS,
+        "send_message": _send_message_enhanced,
         "event_init": event_init,
         "event_send": event_send,
         "event_send_streaming": event_send_streaming,
@@ -736,8 +748,6 @@ def install() -> callable:
                 SlackMessageEvent.bind_agent_turn = bind_agent_turn
             if "iter_agent_output" not in SlackMessageEvent.__dict__:
                 SlackMessageEvent.iter_agent_output = iter_agent_output
-            if "_send_message" not in SlackMessageEvent.__dict__:
-                pass
             orig_send_msg = SlackMessageEvent.__dict__.get("_send_message")
 
             @staticmethod
@@ -748,8 +758,8 @@ def install() -> callable:
                 plain_texts: set[str] | None = None,
                 thread_ts: str | None = None,
             ) -> None:
-                if state["active"] and SETTINGS.enable_progressive_streaming:
-                    await _send_message_enhanced(
+                if state["active"] and state["settings"].enable_progressive_streaming:
+                    await state["send_message"](
                         message, web_client, channel_id, plain_texts, thread_ts
                     )
                 elif orig_send_msg is not None:

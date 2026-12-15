@@ -41,7 +41,11 @@ def _execution_error_result(message: str) -> CallToolResult:
 def record_direct_send_error(exc: Exception) -> None:
     """Record a failed direct tool delivery within the active executor turn."""
     state = getattr(FunctionToolExecutor, _STATE_ATTR, None)
-    if not (state and state.get("active") and SETTINGS.enable_structured_tool_errors):
+    if not (
+        state
+        and state.get("active")
+        and state["settings"].enable_structured_tool_errors
+    ):
         return
     bucket = _DIRECT_SEND_ERROR.get()
     if bucket is not None:
@@ -199,21 +203,10 @@ def install() -> callable:
 
     generation = object()
 
-    def make_classmethod_dispatch(handler_key: str, orig: Any):
-        @wraps(orig)
-        def wrapper(cls, *args, **kwargs):
-            if state["active"] and SETTINGS.enable_structured_tool_errors:
-                return state[handler_key](
-                    orig.__func__.__get__(None, cls), cls, *args, **kwargs
-                )
-            return orig(*args, **kwargs)
-
-        return classmethod(wrapper)
-
     def make_async_dispatch(handler_key: str, orig: Any):
         @wraps(orig)
         async def wrapper(*args, **kwargs):
-            if state["active"] and SETTINGS.enable_structured_tool_errors:
+            if state["active"] and state["settings"].enable_structured_tool_errors:
                 return await state[handler_key](orig, *args, **kwargs)
             return await orig(*args, **kwargs)
 
@@ -222,7 +215,7 @@ def install() -> callable:
     def make_asyncgen_dispatch(handler_key: str, orig: Any):
         @wraps(orig)
         async def wrapper(*args, **kwargs):
-            if state["active"] and SETTINGS.enable_structured_tool_errors:
+            if state["active"] and state["settings"].enable_structured_tool_errors:
                 async with aclosing(state[handler_key](orig, *args, **kwargs)) as items:
                     async for item in items:
                         yield item
@@ -304,7 +297,11 @@ def install() -> callable:
         ),
     ]
 
-    handlers: dict[str, Any] = {"active": True, "generation": generation}
+    handlers: dict[str, Any] = {
+        "active": True,
+        "generation": generation,
+        "settings": SETTINGS,
+    }
     for _, _, key, fn, _ in targets:
         handlers[key] = fn
 
@@ -328,7 +325,10 @@ def install() -> callable:
                     async def _cls_wrapper(
                         cls, *args, _orig=orig_fn, _key=key, **kwargs
                     ):
-                        if state["active"] and SETTINGS.enable_structured_tool_errors:
+                        if (
+                            state["active"]
+                            and state["settings"].enable_structured_tool_errors
+                        ):
                             async with aclosing(
                                 state[_key](
                                     lambda *a, **kw: _orig(cls, *a, **kw),

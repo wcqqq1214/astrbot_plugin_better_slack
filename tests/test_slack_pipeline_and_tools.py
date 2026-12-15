@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from astrbot.api.event import MessageChain
-from astrbot.api.message_components import Plain
+from astrbot.api.message_components import Plain, Video
 from astrbot.api.platform import (
     AstrBotMessage,
     MessageMember,
@@ -90,6 +90,21 @@ def dispatch(monkeypatch, tmp_path):
             {"type": "image", "path": str(image)},
             {"type": "plain", "text": "After image"},
         ],
+    )
+
+
+@pytest.mark.asyncio
+async def test_send_video_to_current_thread_by_string_session(dispatch, tmp_path):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video fixture")
+    with event_context(dispatch.event):
+        await dispatch.context.send_message(
+            dispatch.event.unified_msg_origin,
+            MessageChain([Video.fromFileSystem(video)]),
+        )
+
+    dispatch.client.files_upload_v2.assert_awaited_once_with(
+        file=b"video fixture", filename="clip.mp4", channel="C123", thread_ts="0.1"
     )
 
 
