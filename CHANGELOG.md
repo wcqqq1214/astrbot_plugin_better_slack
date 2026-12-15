@@ -16,6 +16,18 @@
 - Slack table input and a request-scoped tool for sortable tables and four chart types.
 - Progress counts, timing and grouped tool calls on task cards. Deduplication across message and mention events for the same post.
 
+### 修复
+
+- 免 @ 追问和表情任务不再误触内置命令。频道使用单独配置时，仍可在原会话中追问和触发表情任务。
+- 线程历史只补充一次，重置或新建对话后不会因重启重新导入。定时消息成功发送到线程后也可直接追问。
+- 读取以 `Error:` 开头的普通日志时，文件工具不再把正文误报为执行失败。
+
+### Fixed
+
+- Kept automatic follow-ups and reaction tasks separate from command matching and available under custom channel profiles.
+- Preserved one-time thread history across reloads, resets and new conversations. Successful scheduled thread replies now allow follow-ups.
+- Stopped treating ordinary log text beginning with `Error:` as a file read failure.
+
 ## [v1.0.0] - 2026-12-15
 
 ### 新增

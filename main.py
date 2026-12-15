@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections import OrderedDict
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
@@ -13,11 +12,12 @@ from astrbot.api.star import Context, Star, register
 from astrbot.core.agent.message import TextPart
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
+from astrbot.core.utils.session_lock import SessionLockManager
 
 from .src import runtime
 from .src.config_state import SETTINGS
 from .src.slack_data import DATA_TOOL
-from .src.slack_threads import reply_target
+from .src.slack_threads import SlackFollowup, reply_target
 
 __all__ = ["BetterSlackPlugin"]
 
@@ -38,12 +38,27 @@ class BetterSlackPlugin(Star):
     ) -> None:
         super().__init__(context)
         self.config = config if config is not None else AstrBotConfig()
-        self._seen_threads: OrderedDict[str, None] = OrderedDict()
+        self._history_locks = SessionLockManager()
         runtime.configure(context, self.config)
 
     async def initialize(self) -> None:
         """Bind active Slack adapters and finalize hook setup."""
         await runtime.initialize(self.context)
+
+    @filter.custom_filter(SlackFollowup)
+    async def wake_slack_followup(self, event: SlackMessageEvent) -> None:
+        """Enable normal model dispatch after AstrBot has finished matching commands."""
+        event.is_at_or_wake_command = True
+
+    @filter.on_decorating_result()
+    async def record_thread_reset(self, event: AstrMessageEvent) -> None:
+        """Keep cleared Slack history out of future requests, even after reload."""
+        if (
+            isinstance(event, SlackMessageEvent)
+            and event.get_extra("better_slack_thread_session")
+            and event.get_extra("_clean_group_context_session")
+        ):
+            await self.put_kv_data(f"history_seen:{event.unified_msg_origin}", True)
 
     @filter.on_llm_request()
     async def prepare_slack_request(
@@ -66,12 +81,13 @@ class BetterSlackPlugin(Star):
         limit = SETTINGS.thread_history_limit
         if not limit or not event.get_extra("better_slack_thread_session"):
             return
-        origin = event.unified_msg_origin
-        if origin in self._seen_threads:
-            return
-        self._seen_threads[origin] = None
-        if len(self._seen_threads) > 2048:
-            self._seen_threads.popitem(last=False)
+        # Claim the first turn even when it already has context. A later empty
+        # request must not restore older Slack messages.
+        key = f"history_seen:{event.unified_msg_origin}"
+        async with self._history_locks.acquire_lock(key):
+            if await self.get_kv_data(key, False):
+                return
+            await self.put_kv_data(key, True)
         target = reply_target(event)
         if (
             not target.in_thread

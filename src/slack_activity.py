@@ -11,6 +11,7 @@ from astrbot.api.message_components import Plain
 from astrbot.api.platform import AstrBotMessage, MessageMember, MessageType
 from astrbot.core.agent.runtime import AgentTurn, TurnStatus
 from astrbot.core.platform.sources.slack.slack_adapter import SlackAdapter
+from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
 from slack_sdk.web.async_client import AsyncWebClient
 
 from .config_state import SETTINGS
@@ -105,6 +106,12 @@ class SlackActivity:
                 channel=self.target.channel,
                 timestamp=self.target.ts,
             )
+
+
+def reply_visible(event: SlackMessageEvent) -> None:
+    """Release pending reaction feedback once the answer is visible."""
+    if activity := getattr(event, "_better_slack_activity", None):
+        activity.visible()
 
 
 def stream_close_options(

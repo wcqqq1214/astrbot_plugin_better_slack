@@ -2,11 +2,12 @@
 
 ## Project layout
 
-`main.py` registers `BetterSlackPlugin` and owns its lifecycle and LLM request hook. This hook copies the current Slack tool set before adding the optional data tool. It quotes one page of prior thread messages only when there is no conversation context.
+`main.py` registers `BetterSlackPlugin` and owns its lifecycle and LLM request hook. This hook copies the current Slack tool set before adding the optional data tool. It quotes one page of prior messages only on the first request in a thread with no AstrBot context.
 
 - `runtime.py`: coordinates configuration updates, idempotent hook installation (`configure`), live adapter binding (`initialize`), and clean teardown (`terminate`).
 - `config_state.py`: stores active plugin toggles (`SETTINGS`) normalized from AstrBot configuration schemas.
 - `slack_markdown.py`: splits long Markdown replies along paragraph and line breaks under Slack's 12,000-character limit while closing and reopening fenced code blocks cleanly.
+- `slack_delivery.py` groups text, media and Block Kit components for ordered delivery. Successful posts and media uploads record thread participation for both live events and delayed session sends.
 - `slack_stream.py`: manages `SlackMessageStream` (native thread `chat.startStream` / `chat.appendStream` / `chat.stopStream` vs in-place `chat.postMessage` / `chat.update` edits), per-`AsyncWebClient` capability caching, rate-limit backoff, pause flushing, and safe fallback on `no_text` rejections.
 - `slack_threads.py` resolves reply destinations from messages and interactions, maps persisted thread IDs back to Slack, and applies thread-specific wake rules.
 - `slack_activity.py` associates reactions and native Stop requests with the running turn, and converts configured reactions to ordinary user events.
@@ -14,7 +15,7 @@
 - `slack_task_cards.py` manages opt-in threaded `plan` progress cards and compact in-place text fallback with isolated 3s timeouts, rate-limit coalescing, single-shot renewal, and cancellation sealing.
 - `slack_patch.py`: generation-guarded hooks on `SlackMessageEvent`, `SlackAdapter`, `SlackWebhookClient`, `platform_registry`, and `CONFIG_METADATA_2` (plus `rebind_running_adapters()` for hot-install/unload).
 - `pipeline_patch.py` coordinates Slack streaming, task progress and generator cleanup through `present_turn` and `InternalAgentSubStage.process`. Non-streaming turns opt into feedback separately. Elapsed times come from runtime event timestamps.
-- `tool_error_patch.py` classifies built-in tool results in `FunctionToolExecutor._execute_local` for Slack events. The Python result hook distinguishes runtime errors from printed text. The runner hook removes a redundant delivery placeholder while preserving the signal that ends the turn.
+- `tool_error_patch.py` classifies built-in tool results in `FunctionToolExecutor._execute_local` for Slack events. The Python result hook distinguishes runtime errors from printed text. File reads use the specific diagnostics emitted by AstrBot because a successful read can return an error log. The runner hook removes a redundant delivery placeholder while preserving the signal that ends the turn.
 
 ## Runtime hooks and lifecycle safety
 
@@ -28,7 +29,11 @@
 
 The original Slack payload retains its timestamps. The reply destination selects an existing parent or the incoming timestamp according to `reply_mode`. Only an isolated thread gets a new AstrBot session ID. The Slack adapter uses AstrBot's existing per-user ID builder and marks `_session_isolated` only for per-user groups. It leaves the global registry and event bus untouched. Parent overrides or a profile change keep the original session.
 
-The bot joins a thread for follow-ups after sending a reply. Stop requests match the Slack client, conversation, thread and user. Reactions start a normal event under the reacting user's identity. The Slack request hook adds quoted context as user content and never writes it into the system prompt.
+The bot joins a thread for follow-ups after sending a reply. The adapter marks follow-up candidates and lets AstrBot match explicit commands first. The Slack listener enables automatic model dispatch only after command matching. Reaction tasks skip prefix parsing, including in DMs.
+
+Each isolated session claims its first history lookup under a session lock. Plugin KV stores a Boolean keyed by the full session origin. A successful reset or new-conversation command records the same marker when AstrBot sets `_clean_group_context_session`, before Slack delivery.
+
+Stop requests match the Slack client, conversation, thread and user. Reactions start a normal event under the reacting user's identity. The Slack request hook adds quoted context as user content and never writes it into the system prompt.
 
 ## Local checks
 

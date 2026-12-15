@@ -26,7 +26,6 @@ _STATE_ATTR = "_better_slack_executor_state"
 _FILE_AND_PYTHON_TOOLS = (
     computer_tools.PythonTool,
     computer_tools.LocalPythonTool,
-    computer_tools.FileReadTool,
     computer_tools.FileWriteTool,
     computer_tools.FileEditTool,
     computer_tools.GrepTool,
@@ -131,6 +130,17 @@ def _failed(tool, item: CallToolResult, action: str | None) -> bool:
         return _is_shell_failure_text(text, action)
     if isinstance(tool, SendMessageToUserTool):
         return _is_message_tool_error(text)
+    if isinstance(tool, computer_tools.FileReadTool):
+        # Successful reads return the file body verbatim, including error logs.
+        return text.startswith(
+            (
+                "Error reading file: ",
+                "Error: Read access is restricted for this user.",
+                "Error: Access denied:",
+                "Error: [Errno ",
+                "error: Permission denied. Local computer tools",
+            )
+        ) or (text.startswith("Error: '") and "' is a directory, not a file." in text)
     if isinstance(tool, _FILE_AND_PYTHON_TOOLS):
         return _is_fs_or_python_error(text)
     return False

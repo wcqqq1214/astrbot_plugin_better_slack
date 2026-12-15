@@ -13,16 +13,7 @@ from typing import Any
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
-from astrbot.api.message_components import (
-    ActionRow,
-    At,
-    File,
-    Image,
-    Plain,
-    Record,
-    Reply,
-    Video,
-)
+from astrbot.api.message_components import Plain
 from astrbot.api.platform import Platform
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.platform.astr_message_event import current_message_event
@@ -30,30 +21,20 @@ from astrbot.core.platform.register import platform_registry
 from astrbot.core.platform.sources.slack.client import SlackWebhookClient
 from astrbot.core.platform.sources.slack.slack_adapter import SlackAdapter
 from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
-from astrbot.core.utils.media_utils import MediaResolver
-from slack_sdk.errors import SlackApiError
-from slack_sdk.web.async_client import AsyncWebClient
 from starlette.responses import Response
 
 from .config_state import SETTINGS
-from .slack_activity import reaction_message, stop_session
+from .slack_activity import reaction_message, reply_visible, stop_session
 from .slack_data import SlackDataMessage, include_tables
-from .slack_markdown import split_slack_markdown
-from .slack_stream import SlackMessageStream, slack_api_request
-from .slack_threads import prepare_thread, reply_target, reply_visible, session_target
+from .slack_delivery import send_slack_message
+from .slack_stream import SlackMessageStream
+from .slack_threads import prepare_thread, reply_target, session_target
 from .tool_error_patch import record_direct_send_error
 
 _STATE_ATTR = "_better_slack_slack_patch_state"
 _PENDING_503: ContextVar[list[bool] | None] = ContextVar(
     "_better_slack_pending_503", default=None
 )
-_BLOCK_FORMAT_ERRORS = {
-    "invalid_blocks",
-    "invalid_blocks_format",
-    "msg_blocks_too_long",
-    "msg_too_long",
-    "too_many_blocks",
-}
 
 
 def ensure_event_attrs(event: SlackMessageEvent) -> None:
@@ -93,288 +74,6 @@ def _turn_event_count(turn: Any) -> int:
         return count
     events = getattr(turn, "_events", None)
     return len(events) if events is not None else 0
-
-
-async def _parse_slack_blocks(
-    message_chain: MessageChain,
-    web_client: AsyncWebClient,
-    channel_id: str | None = None,
-    plain_texts: set[str] | None = None,
-    thread_ts: str | None = None,
-):
-    """Build Slack blocks and upload audio and video to the destination conversation."""
-    blocks = []
-    text_content = ""
-    fallback_text = ""
-    plain_texts = (plain_texts or set()) | {
-        segment.text for segment in message_chain.chain if isinstance(segment, Plain)
-    }
-
-    for segment in message_chain.chain:
-        if isinstance(segment, Plain):
-            text_content += segment.text
-            fallback_text += segment.text
-        elif isinstance(segment, At):
-            text_content += f"<@{segment.qq}>"
-        elif isinstance(segment, (Record, Video)):
-            try:
-                if not channel_id:
-                    raise ValueError("Slack media upload requires a destination.")
-                if channel_id.startswith(("U", "W")):
-                    response = await web_client.conversations_open(users=channel_id)
-                    channel_id = response["channel"]["id"]
-                audio = isinstance(segment, Record)
-                media = MediaResolver(
-                    await segment._resolve_file_source(),
-                    media_type="audio" if audio else "video",
-                )
-                async with media.as_path(
-                    target_format="wav" if audio else None
-                ) as resolved:
-                    response = await web_client.files_upload_v2(
-                        file=await asyncio.to_thread(resolved.path.read_bytes),
-                        filename=resolved.path.name,
-                        channel=channel_id,
-                        **({"thread_ts": thread_ts} if thread_ts else {}),
-                    )
-                if not response["ok"]:
-                    raise RuntimeError(response.get("error", "Media upload failed"))
-            except Exception:
-                if isinstance(segment, Video):
-                    raise
-                logger.warning("Slack audio upload failed.", exc_info=True)
-                if segment.text not in plain_texts:
-                    text_content += segment.text or "[Audio]"
-        else:
-            if text_content.strip():
-                blocks.append(
-                    {
-                        "type": "section",
-                        "text": {"type": "mrkdwn", "text": text_content},
-                    }
-                )
-                text_content = ""
-
-            block = await SlackMessageEvent._from_segment_to_slack_block(
-                segment, web_client
-            )
-            if block:
-                blocks.append(block)
-            if isinstance(segment, ActionRow):
-                fallback_text += segment.fallback_text or " / ".join(
-                    button.label for button in segment.buttons
-                )
-
-    if text_content.strip():
-        blocks.append(
-            {"type": "section", "text": {"type": "mrkdwn", "text": text_content}}
-        )
-
-    if any(isinstance(segment, ActionRow) for segment in message_chain.chain):
-        return blocks, fallback_text
-    return blocks, "" if blocks else text_content
-
-
-async def _send_message_enhanced(
-    message: MessageChain,
-    web_client: AsyncWebClient,
-    channel_id: str,
-    plain_texts: set[str] | None = None,
-    thread_ts: str | None = None,
-) -> None:
-    """Send native Markdown text or image messages with a legacy block fallback."""
-    destination: dict[str, Any] = {"channel": channel_id}
-    if thread_ts:
-        destination["thread_ts"] = thread_ts
-
-    if isinstance(message, SlackDataMessage):
-        body = {"text": message.get_plain_text(), "mrkdwn": False}
-        try:
-            await slack_api_request(
-                web_client,
-                "chat_postMessage",
-                **destination,
-                **body,
-                blocks=[message.block],
-            )
-        except SlackApiError as exc:
-            if exc.response.get("error") not in _BLOCK_FORMAT_ERRORS | {
-                "feature_not_enabled"
-            }:
-                raise
-            await slack_api_request(
-                web_client, "chat_postMessage", **destination, **body
-            )
-        return
-
-    if all(isinstance(segment, (Plain, Reply, At)) for segment in message.chain):
-        content = "".join(
-            segment.text if isinstance(segment, Plain) else f"<@{segment.qq}>"
-            for segment in message.chain
-            if isinstance(segment, (Plain, At))
-        )
-        if not content.strip():
-            return
-        for part in split_slack_markdown(content):
-            if not part.strip():
-                continue
-            if not SETTINGS.enable_progressive_streaming:
-                await slack_api_request(
-                    web_client, "chat_postMessage", **destination, text=part
-                )
-                continue
-            try:
-                await slack_api_request(
-                    web_client,
-                    "chat_postMessage",
-                    **destination,
-                    markdown_text=part,
-                )
-            except SlackApiError as error:
-                if error.response.get("error") != "no_text":
-                    raise
-                await slack_api_request(
-                    web_client,
-                    "chat_postMessage",
-                    **destination,
-                    text=part,
-                    mrkdwn=False,
-                )
-        return
-
-    plain_texts = (plain_texts or set()) | {
-        segment.text for segment in message.chain if isinstance(segment, Plain)
-    }
-    if (
-        sum(
-            len(segment.text) if isinstance(segment, Plain) else len(f"<@{segment.qq}>")
-            for segment in message.chain
-            if isinstance(segment, (Plain, At))
-        )
-        > 12_000
-    ):
-        pending = []
-        for segment in message.chain:
-            if isinstance(segment, (Plain, Reply, At)):
-                pending.append(segment)
-                continue
-            if pending:
-                await _send_message_enhanced(
-                    message.derive(pending),
-                    web_client,
-                    channel_id,
-                    plain_texts,
-                    thread_ts,
-                )
-                pending = []
-            await _send_message_enhanced(
-                message.derive([segment]),
-                web_client,
-                channel_id,
-                plain_texts,
-                thread_ts,
-            )
-        if pending:
-            await _send_message_enhanced(
-                message.derive(pending),
-                web_client,
-                channel_id,
-                plain_texts,
-                thread_ts,
-            )
-        return
-
-    chains = []
-    start = 0
-    for index, segment in enumerate(message.chain):
-        if isinstance(segment, (Record, Video)):
-            if start < index:
-                chains.append(message.derive(message.chain[start:index]))
-            chains.append(message.derive([segment]))
-            start = index + 1
-    if start < len(message.chain):
-        chains.append(message.derive(message.chain[start:]))
-
-    for chain in chains:
-        blocks, text = await _parse_slack_blocks(
-            chain,
-            web_client,
-            channel_id=channel_id,
-            plain_texts=plain_texts,
-            thread_ts=thread_ts,
-        )
-        if not blocks and not text.strip():
-            continue
-
-        if any(block["type"] == "image" for block in blocks) and all(
-            isinstance(segment, (Plain, Reply, At, Image)) for segment in chain.chain
-        ):
-            markdown_length = sum(
-                len(block["text"]["text"])
-                for block in blocks
-                if block["type"] == "section"
-            )
-            if SETTINGS.enable_progressive_streaming and 0 < markdown_length <= 12_000:
-                markdown_blocks = [
-                    {"type": "markdown", "text": block["text"]["text"]}
-                    if block["type"] == "section"
-                    else block
-                    for block in blocks
-                ]
-                fallback_text = "\n\n".join(
-                    block["text"]
-                    if block["type"] == "markdown"
-                    else f"[{block['alt_text']}]"
-                    for block in markdown_blocks
-                )
-                try:
-                    await slack_api_request(
-                        web_client,
-                        "chat_postMessage",
-                        **destination,
-                        text=fallback_text,
-                        blocks=markdown_blocks,
-                    )
-                except SlackApiError as error:
-                    if error.response.get("error") not in _BLOCK_FORMAT_ERRORS:
-                        raise
-                else:
-                    continue
-
-        try:
-            await slack_api_request(
-                web_client,
-                "chat_postMessage",
-                **destination,
-                text=text,
-                blocks=blocks or None,
-            )
-        except SlackApiError as error:
-            if error.response.get("error") not in _BLOCK_FORMAT_ERRORS:
-                raise
-            parts = []
-            for segment in chain.chain:
-                if isinstance(segment, Plain):
-                    parts.append(segment.text)
-                elif isinstance(segment, At):
-                    parts.append(f"<@{segment.qq}>")
-                elif isinstance(segment, File):
-                    parts.append(f" [文件: {segment.name}] ")
-                elif isinstance(segment, Image):
-                    parts.append(" [图片] ")
-                elif isinstance(segment, ActionRow):
-                    parts.append(
-                        segment.fallback_text
-                        or " / ".join(button.label for button in segment.buttons)
-                    )
-                elif isinstance(segment, Record) and segment.text not in plain_texts:
-                    parts.append(segment.text or "[Audio]")
-            await slack_api_request(
-                web_client,
-                "chat_postMessage",
-                **destination,
-                text="".join(parts),
-            )
 
 
 def _sync_platform_metadata(active: bool) -> dict[str, bool]:
@@ -541,7 +240,7 @@ def install(current_context: Callable[[], Any]) -> Callable[[], None]:
                 if isinstance(segment, Plain)
             }
             target = reply_target(self)
-            await _send_message_enhanced(
+            await send_slack_message(
                 message,
                 self.web_client,
                 channel_id=target.channel,
@@ -620,7 +319,7 @@ def install(current_context: Callable[[], Any]) -> Callable[[], None]:
             return await Platform.send_by_session(self, session, message_chain)
         if target := session_target(session.session_id):
             channel, thread = target
-            await _send_message_enhanced(
+            await send_slack_message(
                 message_chain, self.web_client, channel, thread_ts=thread
             )
             return await Platform.send_by_session(self, session, message_chain)
@@ -754,7 +453,7 @@ def install(current_context: Callable[[], Any]) -> Callable[[], None]:
         "active": True,
         "generation": generation,
         "settings": SETTINGS,
-        "send_message": _send_message_enhanced,
+        "send_message": send_slack_message,
         "event_init": event_init,
         "event_send": event_send,
         "event_send_streaming": event_send_streaming,

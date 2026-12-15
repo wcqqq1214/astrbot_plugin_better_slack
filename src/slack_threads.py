@@ -8,15 +8,30 @@ from dataclasses import dataclass
 from typing import Any
 from weakref import WeakKeyDictionary
 
+from astrbot.api import AstrBotConfig
+from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import At
 from astrbot.core.event_bus import UNIQUE_SESSION_ID_BUILDERS
 from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
+from slack_sdk.web.async_client import AsyncWebClient
 
 from .config_state import SETTINGS
 
 _THREAD_SESSION = re.compile(r"(?:[UW][A-Z0-9]+_)?([CDG][A-Z0-9]+)~(\d+\.\d+)")
 _COMMANDS = {"stop", "reset", "new", "stats", "model"}
 _PARTICIPATED: WeakKeyDictionary = WeakKeyDictionary()
+
+
+class SlackFollowup(filter.CustomFilter):
+    """Select only Slack messages admitted for a conversational reply."""
+
+    def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
+        """Let AstrBot handle explicit prefixes and mentions first."""
+        return (
+            isinstance(event, SlackMessageEvent)
+            and not event.is_at_or_wake_command
+            and event.get_extra("better_slack_followup", False)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,21 +77,16 @@ def session_target(session_id: str) -> tuple[str, str] | None:
     return (match[1], match[2]) if match else None
 
 
-def reply_visible(event: SlackMessageEvent) -> None:
-    """Remember participation only after a successful delivery."""
-    activity = getattr(event, "_better_slack_activity", None)
-    if activity:
-        activity.visible()
-    if not SETTINGS.thread_followups or event.is_private_chat():
+def remember_thread(client: AsyncWebClient, channel: str, thread: str | None) -> None:
+    """Allow follow-ups after a successful channel reply, including delayed sends."""
+    if not SETTINGS.thread_followups or not thread or channel.startswith("D"):
         return
-    target = reply_target(event)
-    if target.thread:
-        threads = _PARTICIPATED.setdefault(event.web_client, OrderedDict())
-        key = (target.channel, target.thread)
-        threads[key] = None
-        threads.move_to_end(key)
-        if len(threads) > 2048:
-            threads.popitem(last=False)
+    threads = _PARTICIPATED.setdefault(client, OrderedDict())
+    key = (channel, thread)
+    threads[key] = None
+    threads.move_to_end(key)
+    if len(threads) > 2048:
+        threads.popitem(last=False)
 
 
 def prepare_thread(event: SlackMessageEvent, adapter: Any, context: Any) -> None:
@@ -86,12 +96,11 @@ def prepare_thread(event: SlackMessageEvent, adapter: Any, context: Any) -> None
         return
 
     raw = event.message_obj.raw_message
-    manager = getattr(context, "astrbot_config_mgr", None)
     if SETTINGS.thread_sessions:
+        manager = getattr(context, "astrbot_config_mgr", None)
+        parent = manager.get_conf(event.unified_msg_origin) if manager else None
         settings = (
-            manager.get_conf(event.unified_msg_origin)["platform_settings"]
-            if manager
-            else adapter.settings
+            parent["platform_settings"] if parent is not None else adapter.settings
         )
         isolated = bool(settings.get("unique_session") and not event.is_private_chat())
         base = (
@@ -100,30 +109,34 @@ def prepare_thread(event: SlackMessageEvent, adapter: Any, context: Any) -> None
         # A DM's normal session identifies a user, but threaded sends require a D ID.
         prefix = f"{base}_{target.channel}" if event.is_private_chat() else base
         sid = f"{prefix}~{target.thread}"
-        origin = event.unified_msg_origin.rsplit(":", 1)[0]
         # Compare the parent with the thread's base profile. Thread-level
         # overrides (e.g. !model) must not change its routing on the next turn.
+        same_profile = True
         if manager:
+            origin = event.unified_msg_origin.rsplit(":", 1)[0]
+            if isolated:
+                parent = manager.get_conf(f"{origin}:{base}")
             profile_id = manager.get_conf_info(f"{origin}:{sid}")["id"]
-            if manager.get_conf(f"{origin}:{base}") is not manager.confs[profile_id]:
-                return
-        event.session_id = sid
-        event.set_extra("_session_resolved", True)
-        event.set_extra("_session_isolated", isolated)
-        event.set_extra("better_slack_thread_session", True)
+            same_profile = parent is manager.confs[profile_id]
+        if same_profile:
+            event.session_id = sid
+            event.set_extra("_session_resolved", True)
+            event.set_extra("_session_isolated", isolated)
+            event.set_extra("better_slack_thread_session", True)
 
     if not target.in_thread or raw.get("type") == "block_actions":
         return
     if raw.get("better_slack_reaction"):
-        event.is_wake = event.is_at_or_wake_command = True
+        # Synthetic task text must skip prefix parsing, including in DMs.
+        event.is_wake = True
+        event.set_extra("better_slack_followup", True)
         return
 
     mentions = {str(part.qq) for part in event.get_messages() if isinstance(part, At)}
     if mentions and event.get_self_id() not in mentions:
         return
-    text = event.message_str.strip()
     if SETTINGS.thread_commands and event.get_extra("better_slack_thread_session"):
-        command, _, args = text.partition(" ")
+        command, _, args = event.message_str.strip().partition(" ")
         if command.startswith("!") and command[1:] in _COMMANDS:
             name = "provider" if command == "!model" else command[1:]
             event.message_str = f"{name} {args}".strip()
@@ -137,9 +150,4 @@ def prepare_thread(event: SlackMessageEvent, adapter: Any, context: Any) -> None
     if participated or (
         event.get_self_id() and raw.get("parent_user_id") == event.get_self_id()
     ):
-        # Let AstrBot consume explicit prefixes and handle its normal command syntax.
-        if manager and text.startswith(
-            tuple(manager.get_conf(event.unified_msg_origin)["wake_prefix"])
-        ):
-            return
-        event.is_wake = event.is_at_or_wake_command = True
+        event.set_extra("better_slack_followup", True)

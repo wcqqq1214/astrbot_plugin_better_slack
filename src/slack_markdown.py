@@ -2,6 +2,8 @@
 
 import re
 
+MARKDOWN_LIMIT = 12_000
+
 
 def split_slack_markdown(text: str) -> list[str]:
     """Keep chunks within Slack's 12k limit, reopening split code fences.
@@ -16,8 +18,7 @@ def split_slack_markdown(text: str) -> list[str]:
         Ordered chunks containing every source character, plus any synthetic
         closing and reopening fences needed at message boundaries.
     """
-    limit = 12_000
-    if len(text) <= limit:
+    if len(text) <= MARKDOWN_LIMIT:
         return [text]
 
     # Record source positions before adding synthetic fences. Only a matching,
@@ -49,7 +50,7 @@ def split_slack_markdown(text: str) -> list[str]:
     start = 0
     prefix = ""
     while start < len(text):
-        budget = limit - len(prefix)
+        budget = MARKDOWN_LIMIT - len(prefix)
         while True:
             end = min(start + budget, len(text))
             if end < len(text):
@@ -73,11 +74,11 @@ def split_slack_markdown(text: str) -> list[str]:
                 if body_start <= end <= closing and opening < end < len(text):
                     # An exceptionally long fence cannot be reopened within the
                     # payload limit; keep its source rather than stall splitting.
-                    if len(opener) + len(marker) + 2 < limit // 2:
+                    if len(opener) + len(marker) + 2 < MARKDOWN_LIMIT // 2:
                         suffix = ("" if text[end - 1] == "\n" else "\n") + marker
                         continuation = opener
                     break
-            overflow = len(prefix) + end - start + len(suffix) - limit
+            overflow = len(prefix) + end - start + len(suffix) - MARKDOWN_LIMIT
             if overflow <= 0:
                 break
             budget = end - start - overflow

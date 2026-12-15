@@ -1,6 +1,7 @@
 """Exercise thread scope and Slack actions through the actual adapter and runtime."""
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -9,7 +10,9 @@ from astrbot.api.platform import MessageSession
 from astrbot.core import agent_output
 from astrbot.core.agent.events import TextDelta, TurnResult, TurnStatus
 from astrbot.core.agent.runtime import AgentInput, AgentPermissions, AgentSession
+from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.event_bus import EventBus
+from astrbot.core.pipeline.waking_check.stage import WakingCheckStage
 from astrbot.core.platform.sources.slack.slack_adapter import SlackAdapter
 from astrbot.core.star.filter.permission import PermissionType, PermissionTypeFilter
 from astrbot_plugin_better_slack.src.config_state import update_settings
@@ -45,8 +48,27 @@ async def incoming(adapter, **fields):
     return adapter._event_queue.get_nowait()
 
 
+async def thread_reply(adapter, thread_ts="1.0", **fields):
+    event = await incoming(adapter, thread_ts=thread_ts, **fields)
+    config = {**DEFAULT_CONFIG, "wake_prefix": ["/"]}
+    context = SimpleNamespace(get_config=lambda umo: config)
+    stage = WakingCheckStage()
+    await stage.initialize(
+        SimpleNamespace(
+            astrbot_config=config,
+            plugin_manager=SimpleNamespace(context=context),
+            db_helper=None,
+            astrbot_config_id="default",
+        )
+    )
+    await stage.process(event)
+    return event
+
+
 @pytest.mark.asyncio
-async def test_auto_thread_keeps_session_and_requires_actual_participation(slack):
+async def test_auto_thread_keeps_session_and_requires_actual_participation(
+    slack, better_slack_plugin
+):
     update_settings(
         {
             "reply_mode": "channel",
@@ -63,21 +85,27 @@ async def test_auto_thread_keeps_session_and_requires_actual_participation(slack
     root = slack._event_queue.get_nowait()
     assert slack._event_queue.empty()
     assert root.native_task_cards and "thread_ts" not in root.message_obj.raw_message
-    assert not (await incoming(slack, thread_ts="1.0")).is_wake
+    await root.send(MessageChain().message("  "))
+    assert not (await thread_reply(slack)).is_wake
     await root.send(MessageChain().message("Here"))
-    reply = await incoming(slack, thread_ts="1.0")
+    reply = await thread_reply(slack, text="stop")
     assert reply.is_wake and reply.unified_msg_origin == root.unified_msg_origin
-    assert not (await incoming(slack, thread_ts="1.0", text="<@U2> thoughts?")).is_wake
-    unrelated = await incoming(slack, thread_ts="1.1")
+    assert not reply.is_at_or_wake_command
+    (handler,) = reply.get_extra("activated_handlers")
+    await handler.handler(better_slack_plugin, reply)
+    assert reply.is_at_or_wake_command and reply.message_str == "stop"
+    assert not (await thread_reply(slack, text="<@U2> thoughts?")).is_wake
+    unrelated = await thread_reply(slack, "1.1")
     assert not unrelated.is_wake and unrelated.session_id != root.session_id
     await slack.send_by_session(
-        MessageSession.from_str(reply.unified_msg_origin),
+        MessageSession.from_str(unrelated.unified_msg_origin),
         MessageChain().message("Later"),
     )
     assert [
         call.kwargs["json"]["thread_ts"]
         for call in slack.web_client.api_call.await_args_list
-    ] == ["1.0", "1.0"]
+    ] == ["1.0", "1.1"]
+    assert (await thread_reply(slack, "1.1")).is_wake
     dm = await incoming(slack, channel="D1")
     assert dm.session_id == "U1" and not dm.native_task_cards
     update_settings(
@@ -142,6 +170,7 @@ async def test_reaction_routes_once_as_the_human_in_original_thread(slack):
     await slack._handle_webhook_event(payload)
     task = slack._event_queue.get_nowait()
     assert task.get_sender_id() == "U1" and task.is_wake
+    assert not task.is_at_or_wake_command
     assert task.session_id == "C1~1.0" and task.message_str.startswith("summarize")
     assert "!reset <@U2>" in task.message_str
     assert slack._event_queue.empty()
@@ -221,11 +250,21 @@ async def test_native_stop_is_bound_to_the_requester_and_thread(slack):
 
 @pytest.mark.asyncio
 async def test_history_is_quoted_once_only_for_a_new_thread_session(
-    slack, better_slack_plugin
+    slack, better_slack_plugin, monkeypatch
 ):
     from astrbot.api.provider import ProviderRequest
+    from astrbot_plugin_better_slack.main import BetterSlackPlugin
 
-    update_settings({"thread_sessions": True, "thread_history_limit": 5})
+    store = {}
+
+    monkeypatch.setattr(
+        BetterSlackPlugin, "put_kv_data", AsyncMock(side_effect=store.__setitem__)
+    )
+    monkeypatch.setattr(
+        BetterSlackPlugin, "get_kv_data", AsyncMock(side_effect=store.get)
+    )
+    settings = {"thread_sessions": True, "thread_history_limit": 5}
+    update_settings(settings)
     slack.web_client.conversations_replies = AsyncMock(
         return_value={
             "messages": [
@@ -252,6 +291,15 @@ async def test_history_is_quoted_once_only_for_a_new_thread_session(
         await incoming(slack, thread_ts="1.1"),
         ProviderRequest(contexts=[{"role": "user", "content": "prior"}]),
     )
+    reset = await incoming(slack, thread_ts="1.2", text="/reset")
+    reset.set_extra("_clean_group_context_session", True)
+    await better_slack_plugin.record_thread_reset(reset)
+    await better_slack_plugin.terminate()
+    reloaded = BetterSlackPlugin(better_slack_plugin.context, settings)
+    for thread in ("1.0", "1.1", "1.2"):
+        await reloaded.prepare_slack_request(
+            await incoming(slack, thread_ts=thread), ProviderRequest()
+        )
     slack.web_client.conversations_replies.assert_awaited_once_with(
         channel="C1", ts="1.0", latest="2.0", inclusive=False, limit=5
     )
@@ -261,8 +309,6 @@ async def test_history_is_quoted_once_only_for_a_new_thread_session(
 async def test_slack_data_stays_on_one_request_and_falls_back_only_on_rejection(
     slack, better_slack_plugin
 ):
-    from types import SimpleNamespace
-
     from astrbot.api.provider import ProviderRequest
     from astrbot.core.agent.run_context import ContextWrapper
     from astrbot.core.agent.tool import ToolSet
@@ -330,12 +376,12 @@ async def test_slack_data_stays_on_one_request_and_falls_back_only_on_rejection(
 async def test_thread_routing_keeps_parent_restrictions_and_thread_model(
     slack, better_slack_plugin
 ):
-    from types import SimpleNamespace
-
     from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
     from astrbot.core.umop_config_router import UmopConfigRouter
 
-    update_settings({"thread_sessions": True, "thread_commands": True})
+    update_settings(
+        {"thread_sessions": True, "thread_commands": True, "thread_followups": True}
+    )
     base = "work:GroupMessage:C1"
     bindings = {}
     sp = SimpleNamespace(
@@ -350,6 +396,8 @@ async def test_thread_routing_keeps_parent_restrictions_and_thread_model(
     manager.ucr.umop_to_conf_id = {base: "restricted"}
     event = await incoming(slack, thread_ts="1.0", text="!reset")
     assert event.unified_msg_origin == base and not event.is_wake
+    followup = await thread_reply(slack, parent_user_id="UBOT")
+    assert followup.unified_msg_origin == base and followup.is_wake
     manager.ucr.umop_to_conf_id[base + "~*"] = "restricted"
     bindings[base + "~1.0"] = {
         "overrides": {"agent.config.model.provider_id": "custom"}

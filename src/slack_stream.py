@@ -14,9 +14,9 @@ from astrbot.api.message_components import At, Plain, Reply
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
-from .slack_activity import stream_close_options
+from .slack_activity import reply_visible, stream_close_options
 from .slack_markdown import split_slack_markdown
-from .slack_threads import reply_target, reply_visible
+from .slack_threads import remember_thread, reply_target
 
 if TYPE_CHECKING:
     from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
@@ -265,6 +265,7 @@ class SlackMessageStream:
         if final and self.open:
             await self._stop_stream()
             self.open = False
+        remember_thread(self.client, self.channel, self.thread)
         reply_visible(self.event)
         self.last_update = time.monotonic()
         if final:

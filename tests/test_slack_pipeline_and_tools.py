@@ -18,7 +18,7 @@ from astrbot.api.platform import (
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
-from astrbot.core.astr_agent_runtime.tools.computer_tools import GrepTool
+from astrbot.core.astr_agent_runtime.tools.computer_tools import FileReadTool, GrepTool
 from astrbot.core.astr_agent_runtime.tools.computer_tools import (
     python as computer_python,
 )
@@ -313,6 +313,28 @@ async def test_execute_local_avoids_duplicate_error_when_core_already_reports(di
     ]
     dispatch.client.api_call.assert_awaited_once()
     assert items == [core_err, None]
+
+
+@pytest.mark.asyncio
+async def test_log_contents_are_not_file_read_errors(dispatch, tmp_path, monkeypatch):
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import fs
+
+    monkeypatch.setattr(fs, "get_booter", AsyncMock())
+    monkeypatch.setattr(
+        fs, "workspace_root_for_context", AsyncMock(return_value=tmp_path)
+    )
+    log = tmp_path / "build.log"
+    log.write_text("Error: build failed\nSee logs\n")
+    for path in (log, tmp_path / "missing.log"):
+        (result,) = [
+            item
+            async for item in FunctionToolExecutor.execute(
+                FileReadTool(), dispatch.wrapper, path=str(path)
+            )
+        ]
+        assert result.isError is (path != log), result
+        if path == log:
+            assert result.content[0].text == log.read_text()
 
 
 @pytest.mark.asyncio
