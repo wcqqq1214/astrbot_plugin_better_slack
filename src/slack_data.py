@@ -65,7 +65,8 @@ class SlackDataTool(FunctionTool):
         title: str,
         columns: list[str],
         rows: list[list[str | float]],
-    ) -> str:
+        final: bool = True,
+    ) -> str | None:
         """Build a Slack block without accepting arbitrary destinations or Block Kit.
 
         Args:
@@ -74,9 +75,10 @@ class SlackDataTool(FunctionTool):
             title: Chart title or table caption.
             columns: Header row with column names.
             rows: Data, with one value per column.
+            final: End the turn after delivering this block.
 
         Returns:
-            A delivery receipt for the model.
+            None for a final delivery, otherwise a receipt for the caller.
 
         Raises:
             ValueError: The requested presentation is invalid.
@@ -105,7 +107,7 @@ class SlackDataTool(FunctionTool):
                     [
                         {"type": "raw_text", "text": cell}
                         if isinstance(cell, str)
-                        else {"type": "raw_number", "value": cell}
+                        else {"type": "raw_number", "value": cell, "text": str(cell)}
                         for cell in row
                     ]
                     for row in values
@@ -151,7 +153,11 @@ class SlackDataTool(FunctionTool):
                 chart = {
                     "type": kind,
                     "series": series,
-                    "axis_config": {"categories": labels},
+                    "axis_config": {
+                        "categories": labels,
+                        "x_label": columns[0][:50],
+                        "y_label": ", ".join(names)[:50],
+                    },
                 }
             block = {"type": "data_visualization", "title": title, "chart": chart}
 
@@ -159,7 +165,9 @@ class SlackDataTool(FunctionTool):
         if not prepare_tool_output(context.context, message):
             return "Prepared the data for the caller."
         await event.send(message)
-        return "Sent the data in Slack. Do not repeat it in the reply."
+        if final:
+            return None
+        return "Sent the data in Slack. Continue with the remaining work."
 
 
 DATA_TOOL = SlackDataTool(
@@ -175,6 +183,10 @@ DATA_TOOL = SlackDataTool(
         "properties": {
             "kind": {"type": "string", "enum": ["table", "bar", "line", "area", "pie"]},
             "title": {"type": "string", "minLength": 1, "maxLength": 50},
+            "final": {
+                "type": "boolean",
+                "description": "Ends the turn by default. Set false if more actions or an explanation should follow.",
+            },
             "columns": {
                 "type": "array",
                 "items": {"type": "string"},

@@ -173,6 +173,22 @@ async def test_reaction_routes_once_as_the_human_in_original_thread(slack):
 
 
 @pytest.mark.asyncio
+async def test_timed_out_reaction_is_removed_when_the_turn_ends(slack):
+    from astrbot_plugin_better_slack.src.slack_activity import SlackActivity
+
+    update_settings({"ack_reaction": True})
+    event = await incoming(slack)
+    api = slack.web_client.api_call
+    api.side_effect = [TimeoutError(), {"ok": True}]
+    activity = SlackActivity(SimpleNamespace(input=SimpleNamespace(event=event)))
+    await activity.close()
+    assert [call.args[0] for call in api.await_args_list] == [
+        "reactions.add",
+        "reactions.remove",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_native_stop_is_bound_to_the_requester_and_thread(slack):
     update_settings(
         {"agent_status": True, "ack_reaction": True, "enable_event_dedup": False}
@@ -340,24 +356,30 @@ async def test_slack_data_stays_on_one_request_and_falls_back_only_on_rejection(
         "columns": ["Day", "Count"],
         "rows": [["Mon", 0], ["Tue", 2]],
     }
-    await tool.call(ctx, kind="bar", **data)
+    assert await tool.call(ctx, kind="bar", final=False, **data)
     call = slack.web_client.api_call
     body = call.await_args.kwargs["json"]
     assert (body["channel"], body["thread_ts"]) == ("C1", "1.0")
     chart = body["blocks"][0]["chart"]
-    assert chart["axis_config"]["categories"] == ["Mon", "Tue"]
+    assert chart["axis_config"] == {
+        "categories": ["Mon", "Tue"],
+        "x_label": "Day",
+        "y_label": "Count",
+    }
     assert chart["series"][0]["data"][0] == {"label": "Mon", "value": 0}
     call.side_effect = [
         SlackApiError("rejected", {"error": "invalid_blocks"}),
         {"ok": True},
         TimeoutError(),
     ]
-    await tool.call(ctx, kind="table", **data)
+    result = await tool.call(ctx, kind="table", **data)
     posted = call.await_args_list[-2].kwargs["json"]["blocks"][0]
     assert posted["type"] == "data_table" and posted["rows"][1][1] == {
         "type": "raw_number",
         "value": 0,
+        "text": "0",
     }
+    assert result is None
     fallback = call.await_args.kwargs["json"]
     assert "blocks" not in fallback and "Mon\t0" in fallback["text"]
     with pytest.raises(TimeoutError):

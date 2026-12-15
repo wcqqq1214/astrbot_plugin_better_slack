@@ -49,16 +49,16 @@ class SlackActivity:
                 self._tasks.append(asyncio.create_task(self._set_status("processing")))
             active.append(self)
 
-    async def _request(self, method: str, **kwargs) -> bool:
+    async def _request(self, method: str, **kwargs) -> Exception | None:
         try:
             async with asyncio.timeout(1.5):
                 await self.client.api_call(method, json=kwargs)
-            return True
+            return None
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "Slack feedback failed: method=%s error=%s", method, type(exc).__name__
             )
-            return False
+            return exc
 
     async def _set_status(self, status: str) -> None:
         await self._request(
@@ -71,9 +71,12 @@ class SlackActivity:
 
     async def _acknowledge(self) -> None:
         destination = {"channel": self.target.channel, "timestamp": self.target.ts}
-        if await self._request("reactions.add", name="eyes", **destination):
-            await self._visible.wait()
-            await self._request("reactions.remove", name="eyes", **destination)
+        error = await self._request("reactions.add", name="eyes", **destination)
+        # Slack can apply the reaction before the client times out.
+        if error is not None and not isinstance(error, TimeoutError):
+            return
+        await self._visible.wait()
+        await self._request("reactions.remove", name="eyes", **destination)
 
     def visible(self) -> None:
         """Release the acknowledgement as soon as any answer is visible."""
