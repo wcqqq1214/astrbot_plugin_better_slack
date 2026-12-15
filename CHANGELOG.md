@@ -4,16 +4,16 @@
 
 ### 新增
 
-- **Slack 原生 Markdown 渲染与智能分片**：支持使用 Slack `markdown_text` 与 `markdown` block 发送回复，完整保留嵌套列表、引用与 `<@U...>` 提及；超长回复按段落/换行边界拆分为 ≤ 12,000 字符分片，跨分片代码块自动闭合与续接，且仅对 `no_text` 拒收片段回退纯文本。
-- **渐进式流式回复**：在已有 Slack 线程中启用原生流式接口（`chat.startStream` / `chat.appendStream` / `chat.stopStream`），频道消息及不支持原生流式的工作区平滑回退为 `chat.postMessage` / `chat.update` 原地编辑；直接工具消息与媒体发送前自动封口文本流并保持原线程上下文。
-- **可选任务进度卡片（`native_task_cards`）**：在线程流式回复中实时展示工具调用进度（`plan` 任务卡片），支持 3 秒独立超时保护、限流合并、过期续期与紧凑文本进度降级；进度异常绝不阻塞工具或吞掉最终回复。
-- **Slack 事件去重（`enable_event_dedup`）**：统一拦截 Webhook 与 Socket Mode 的重复 `event_id`，处理中重试返回 `503` 保留安全重试语义，处理失败或取消立即释放占位。
-- **结构化工具报错（`enable_structured_tool_errors`）**：将直接消息投递失败、`send_message_to_user` 及常用内置计算机工具报错转为 `CallToolResult(isError=True)`，并与主仓库核心报错修复保持幂等共存；外挂加载/卸载时通过代数保护自动热绑定与恢复原始行为。
+- **Slack 原生 Markdown 渲染与智能分片**：支持使用 Slack `markdown_text` 与 `markdown` block 发送回复，完整保留嵌套列表、引用与用户提及；超长回复按段落与换行边界拆分为 ≤ 12,000 字符分片，跨分片代码块自动闭合续接，仅对 `no_text` 拒收片段回退纯文本。
+- **渐进式流式回复**：在已有线程中启用原生流式接口（`chat.startStream` / `chat.appendStream` / `chat.stopStream`），频道顶层消息与受限工作区自动切换为原地编辑；工具发送媒体或直接消息前自动封口文本流并保持原线程上下文。
+- **可选任务进度卡片（`native_task_cards`）**：在线程流式回复中实时展示工具执行状态（`plan` 任务卡片），支持 3 秒独立超时保护、限流合并、过期续期与原地文本进度降级；进度异常绝不阻塞或吞掉最终回答。
+- **统一事件去重（`enable_event_dedup`）**：拦截 Webhook 与 Socket Mode 重复 `event_id` 投递，处理中重试返回 HTTP `503` 保留安全重试语义，失败或取消立即解锁。
+- **结构化工具报错与热绑定生命周期（`enable_structured_tool_errors`）**：将直接消息投递失败及常用内置工具报错转为结构化 `isError=True` 结果，兼容自带核心修复的 AstrBot 版本，支持热安装重绑与卸载恢复。
 
 ### Added
 
-- **Native Slack Markdown & fence-safe splitting**: Render replies with Slack `markdown_text` and `markdown` blocks, preserving nested lists, quotes, and `<@U...>` mentions; split long replies under 12,000 characters while keeping code fences balanced across chunks, falling back to literal text only for `no_text` rejections.
-- **Progressive streaming**: Stream threaded replies via `chat.startStream` / `chat.appendStream` / `chat.stopStream`, falling back cleanly to `chat.postMessage` / `chat.update` in-place edits for top-level channel messages or workspaces without native streaming; seal active text streams and retain thread context before direct tool sends and media.
-- **Opt-in task progress cards (`native_task_cards`)**: Display live tool progress (`plan` cards) in threaded replies with isolated 3s request timeouts, rate-limit coalescing, single-shot card renewal, and compact in-place text fallback; progress failures never suppress final answers.
-- **Event deduplication (`enable_event_dedup`)**: Deduplicate `event_id` across Webhook and Socket Mode deliveries, returning `503` while in flight and releasing failed/cancelled deliveries for safe retries.
-- **Structured tool error reporting (`enable_structured_tool_errors`)**: Surface direct delivery failures, `send_message_to_user` failures, and built-in computer tool failures as `CallToolResult(isError=True)` idempotently alongside core fixes, with generation-guarded hot-binding and clean restore on plugin unload.
+- **Native Slack Markdown & fence-safe splitting**: Render replies with Slack `markdown_text` and `markdown` blocks, preserving nested lists, quotes, and mentions; split long answers under 12,000 characters while keeping code fences balanced across chunks, falling back to plain text only for `no_text` rejections.
+- **Progressive streaming**: Stream threaded replies natively via `chat.startStream` / `chat.appendStream` / `chat.stopStream`, falling back smoothly to in-place edits for top-level channel messages and fallback workspaces; seal active text streams and retain thread context before direct tool sends and media.
+- **Opt-in task progress cards (`native_task_cards`)**: Display live tool progress (`plan` cards) in threaded replies with isolated 3s timeouts, rate-limit coalescing, single-shot card renewal, and compact text fallback; progress failures never suppress final answers.
+- **Event deduplication (`enable_event_dedup`)**: Deduplicate `event_id` across Webhook and Socket Mode deliveries, returning `503` while in flight and releasing failed or cancelled deliveries for safe retries.
+- **Structured tool errors & hot-rebind lifecycle (`enable_structured_tool_errors`)**: Surface direct-delivery and built-in tool failures as structured `isError=True` results idempotently alongside core fixes, with generation-guarded hot-binding and clean restore on plugin unload.

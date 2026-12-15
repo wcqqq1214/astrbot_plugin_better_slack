@@ -1,7 +1,7 @@
 name: astrbot_plugin_better_slack
-display_name: Better Slack（流式回复与任务卡片）
-short_desc: 为 Slack 提供原生 Markdown、渐进式流式回复、任务进度卡片与事件去重。
-desc: 外挂增强 AstrBot 的 Slack 适配器，支持原生 Markdown 分片与兜底、渐进式流式回复、可选任务进度卡片、Webhook/Socket 事件去重及结构化工具错误上报，卸载后自动恢复原始行为。
+display_name: Better Slack
+short_desc: 让 AstrBot 在 Slack 中原生渲染 Markdown、渐进式流式输出、展示工具进度卡片并自动去重。
+desc: 无需修改 AstrBot 主代码，全面增强内置 Slack 适配器：支持原生 Markdown 排版与 12,000 字围栏安全分片、线程原生流式与频道原地编辑、可选任务进度卡片、Webhook/Socket 事件去重及结构化工具失败上报，卸载后自动恢复原始行为。
 version: 1.0.0
 author: wcqqq1214
 repo: https://github.com/wcqqq1214/astrbot_plugin_better_slack

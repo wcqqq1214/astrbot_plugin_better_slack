@@ -3,24 +3,24 @@
     "description": "启用原生 Markdown 与渐进式流式回复",
     "type": "bool",
     "default": true,
-    "hint": "使用 Slack 原生 Markdown block 渲染回复、保留嵌套列表与代码围栏，并在线程中启用原生流式接口（频道中采用流式编辑回退）。修改后需重载插件。"
+    "hint": "使用 Slack 原生 Markdown 渲染回复、按 12,000 字符智能分片并保留代码块结构；在线程中优先原生流式输出，频道与受限工作区自动原地编辑。修改后需重载插件。"
   },
   "native_task_cards": {
     "description": "启用 Slack 任务进度卡片（线程内）",
     "type": "bool",
     "default": false,
-    "hint": "在已有 Slack 线程的流式回复中展示工具执行进度卡片；不支持原生卡片的工作区会自动降级为原地更新文本进度。也可在 Slack 平台配置中开启 slack_native_task_cards。修改后需重载插件。"
+    "hint": "在已有 Slack 线程的流式回复中实时展示工具执行进度；不支持原生卡片的工作区会自动降级为原地更新文本清单。也可在 Slack 平台设置中开启 slack_native_task_cards。修改后需重载插件。"
   },
   "enable_event_dedup": {
     "description": "启用 Slack 事件去重",
     "type": "bool",
     "default": true,
-    "hint": "对 Webhook 与 Socket Mode 收到的 Slack event_id 进行去重，处理中的重试返回 503 以保留安全重试语义。修改后需重载插件。"
+    "hint": "统一拦截 Webhook 与 Socket Mode 收到的重复 Slack 事件；处理中遇到重试会返回 503 保留安全重试机会，失败或取消立即解锁。修改后需重载插件。"
   },
   "enable_structured_tool_errors": {
     "description": "启用结构化工具错误上报",
     "type": "bool",
     "default": true,
-    "hint": "将直接发送失败及常用内置工具失败转为 CallToolResult(isError=True)，使任务进度卡片准确标记失败状态。修改后需重载插件。"
+    "hint": "将直接发图/发消息失败及常用内置工具失败转为标准错误结果，避免模型误判成功并使任务卡片准确标红。修改后需重载插件。"
   }
 }
