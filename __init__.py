@@ -1,4 +1,4 @@
-"""astrbot_plugin_better_slack: native Markdown, streaming, task cards, and dedup for Slack."""
+"""astrbot_plugin_better_slack: threads, streaming, task cards, tables and charts for Slack."""
 
 from .main import BetterSlackPlugin
 
