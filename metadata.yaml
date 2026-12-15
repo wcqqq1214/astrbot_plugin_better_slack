@@ -2,7 +2,7 @@ name: astrbot_plugin_better_slack
 display_name: Better Slack
 short_desc: 让 AstrBot 在 Slack 中线程对话、流式输出、展示工具进度，直接发送原生表格与图表。
 desc: 无需修改 AstrBot 主代码，全面增强内置 Slack 适配器。默认在频道自动开线程，支持原生 Markdown 渲染、12,000 字符围栏安全分片、渐进式流式回复、任务进度卡片、原生表格图表、事件去重与结构化工具报错，并可按需开启独立线程会话、免 @ 追问、历史补全、原生停止与表情任务。
-version: 1.1.1
+version: 1.1.2
 author: wcqqq1214
 repo: https://github.com/wcqqq1214/astrbot_plugin_better_slack
 category: platform_adapter

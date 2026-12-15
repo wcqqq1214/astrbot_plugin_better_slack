@@ -1,5 +1,21 @@
 # Changelog
 
+## [v1.1.2] - 2026-12-16
+
+### 修复
+
+- 数字表格恢复原生显示和数值排序，图表坐标轴使用列名。
+- 只需表格或图表时，发送后直接结束回复。需要继续分析或发送多张图时仍可接着处理。
+- 添加 👀 超时后仍会尝试清理，避免回复结束后表情残留。
+- Slack 客户端不再将完整 Webhook 事件写入日志。插件改用 metadata.yaml 注册，无需修改配置。
+
+### Fixes
+
+- Restored native tables with numeric sorting and labeled chart axes using column names.
+- End the turn after delivering the requested table or chart, while allowing follow-up analysis and additional charts.
+- Clear the 👀 reaction even when the add request times out.
+- Keep raw webhook events out of Slack client logs and load plugin metadata from metadata.yaml. No configuration changes are required.
+
 ## [v1.1.1] - 2026-12-15
 
 ### 文档与配置提示
