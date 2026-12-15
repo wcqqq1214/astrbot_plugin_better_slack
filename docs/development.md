@@ -51,7 +51,7 @@ uv run ruff format --check .
 uv run ruff check .
 uv run mypy
 uv run python .github/scripts/release_check.py versions
-uv run python .github/scripts/release_check.py notes v1.1.0
+uv run python .github/scripts/release_check.py notes v1.1.1
 ```
 
 Run the full test suite against an unmodified AstrBot checkout:

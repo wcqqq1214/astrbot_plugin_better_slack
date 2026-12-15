@@ -26,7 +26,7 @@ __all__ = ["BetterSlackPlugin"]
     "astrbot_plugin_better_slack",
     "wcqqq1214",
     "为 Slack 提供线程会话、流式回复、任务进度、表格与图表。",
-    "1.1.0",
+    "1.1.1",
 )
 class BetterSlackPlugin(Star):
     """Runtime-patching plugin enhancing AstrBot's Slack adapter."""

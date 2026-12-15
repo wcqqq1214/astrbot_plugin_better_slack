@@ -1,5 +1,17 @@
 # Changelog
 
+## [v1.1.1] - 2026-12-15
+
+### 文档与配置提示
+
+- 更新中英文 README、开发指南和插件简介，简化配置面板中的选项说明。
+- 本次更新保留 v1.1.0 的功能和默认值，无需调整现有配置。
+
+### Documentation and settings
+
+- Updated both READMEs, the development guide and the plugin description. Shortened the labels and hints in the settings panel.
+- Features and defaults are unchanged from v1.1.0. No configuration changes are required.
+
 ## [v1.1.0] - 2026-12-15
 
 ### 升级说明
