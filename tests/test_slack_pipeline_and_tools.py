@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
-from astrbot.api.event import MessageChain
+from astrbot.api.event import AstrMessageEvent, MessageChain
 from astrbot.api.message_components import Plain, Video
 from astrbot.api.platform import (
     AstrBotMessage,
@@ -15,6 +15,10 @@ from astrbot.api.platform import (
     MessageType,
     PlatformMetadata,
 )
+from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent.tool import FunctionTool
+from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
+from astrbot.core.astr_agent_runtime.tools.computer_tools import GrepTool
 from astrbot.core.astr_agent_runtime.tools.computer_tools import (
     python as computer_python,
 )
@@ -28,7 +32,7 @@ from astrbot.core.platform.astr_message_event import (
 from astrbot.core.platform.sources.slack.slack_adapter import SlackAdapter
 from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
 from astrbot.core.star.context import Context
-from mcp.types import CallToolResult
+from mcp.types import CallToolResult, TextContent
 from slack_sdk.web.async_client import AsyncWebClient
 
 
@@ -80,7 +84,7 @@ def dispatch(monkeypatch, tmp_path):
         client=client,
         history=history,
         tool=SendMessageToUserTool(),
-        wrapper=SimpleNamespace(
+        wrapper=ContextWrapper(
             context=SimpleNamespace(
                 event=event, context=context, _output_turn=None, send_to_user=True
             )
@@ -155,7 +159,12 @@ async def test_send_message_tool_failure_does_not_fallback_or_record_history(dis
     d = dispatch
     d.client.api_call.side_effect = TimeoutError("Delivery unknown")
     with event_context(d.event):
-        result = await d.tool.call(d.wrapper, messages=d.messages)
+        (result,) = [
+            item
+            async for item in FunctionToolExecutor.execute(
+                d.tool, d.wrapper, messages=d.messages
+            )
+        ]
     assert isinstance(result, CallToolResult)
     assert result.isError is True
     assert result.content[0].text.startswith("error: failed to send message")
@@ -256,8 +265,7 @@ async def test_internal_agent_sub_stage_closes_present_turn_on_failure(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_tool_error_patch_wraps_python_error():
-    ctx = SimpleNamespace(event=SimpleNamespace(_has_send_oper=False))
+async def test_tool_error_patch_wraps_python_error(dispatch):
     result = await computer_python.handle_result(
         {
             "data": {
@@ -265,7 +273,7 @@ async def test_tool_error_patch_wraps_python_error():
                 "output": {"text": ""},
             }
         },
-        ctx,
+        dispatch.wrapper.context,
     )
     assert isinstance(result, CallToolResult)
     assert result.isError is True
@@ -273,14 +281,7 @@ async def test_tool_error_patch_wraps_python_error():
 
 
 @pytest.mark.asyncio
-async def test_execute_local_avoids_duplicate_error_when_core_already_reports(
-    monkeypatch,
-):
-    from astrbot.core.agent.tool import FunctionTool
-    from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
-    from astrbot_plugin_better_slack.src import tool_error_patch
-    from mcp.types import TextContent
-
+async def test_execute_local_avoids_duplicate_error_when_core_already_reports(dispatch):
     core_err = CallToolResult(
         isError=True,
         content=[
@@ -290,29 +291,42 @@ async def test_execute_local_avoids_duplicate_error_when_core_already_reports(
         ],
     )
 
-    async def fake_orig(*args, **kwargs):
-        tool_error_patch.record_direct_send_error(RuntimeError("boom"))
+    async def handler(event):
         yield core_err
-        yield None
+        yield event.plain_result("direct reply")
 
-    state = getattr(FunctionToolExecutor, tool_error_patch._STATE_ATTR)
-    orig_exec = state["execute_local"]
-
-    async def checked_handler(original, cls, tool, run_context, **tool_args):
-        async for item in orig_exec(fake_orig, cls, tool, run_context, **tool_args):
-            yield item
-
-    monkeypatch.setitem(state, "execute_local", checked_handler)
+    dispatch.client.api_call.side_effect = RuntimeError("boom")
     tool = FunctionTool(
-        name="dummy",
-        description="dummy",
+        name="probe",
+        description="probe",
         parameters={"type": "object", "properties": {}},
-        handler=AsyncMock(return_value=None),
+        handler=handler,
     )
     items = [
-        item
-        async for item in FunctionToolExecutor._execute_local(
-            tool, SimpleNamespace(context=SimpleNamespace())
-        )
+        item async for item in FunctionToolExecutor.execute(tool, dispatch.wrapper)
     ]
+    dispatch.client.api_call.assert_awaited_once()
     assert items == [core_err, None]
+
+
+@pytest.mark.asyncio
+async def test_tool_errors_follow_the_executing_event(dispatch):
+    other = AstrMessageEvent(
+        "test",
+        dispatch.event.message_obj,
+        PlatformMetadata(name="webchat", id="webchat", description="WebChat"),
+        "C123",
+    )
+    tool = GrepTool()
+
+    async def run(event):
+        ctx = ContextWrapper(context=SimpleNamespace(event=event))
+        (result,) = [
+            item async for item in FunctionToolExecutor.execute(tool, ctx, pattern="")
+        ]
+        return result
+
+    with event_context(dispatch.event):
+        slack, webchat = await asyncio.gather(run(dispatch.event), run(other))
+    assert slack.isError and not webchat.isError
+    assert slack.content == webchat.content

@@ -4,26 +4,34 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from contextlib import aclosing
 from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import wraps
-from typing import Any
 
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
-from astrbot.core.astr_agent_runtime.tools.computer_tools import fs as computer_fs
+from astrbot.core.astr_agent_runtime.tools import computer_tools
 from astrbot.core.astr_agent_runtime.tools.computer_tools import (
     python as computer_python,
 )
-from astrbot.core.astr_agent_runtime.tools.computer_tools import shell as computer_shell
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
+from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
 from mcp.types import CallToolResult, TextContent
 
 from .config_state import SETTINGS
 
-_STATE_ATTR = "_better_slack_tool_error_state"
-_DIRECT_SEND_ERROR: ContextVar[list[Exception] | None] = ContextVar(
-    "_better_slack_direct_send_error", default=None
+_STATE_ATTR = "_better_slack_executor_state"
+_FILE_AND_PYTHON_TOOLS = (
+    computer_tools.PythonTool,
+    computer_tools.LocalPythonTool,
+    computer_tools.FileReadTool,
+    computer_tools.FileWriteTool,
+    computer_tools.FileEditTool,
+    computer_tools.GrepTool,
+    computer_tools.FileUploadTool,
+    computer_tools.FileDownloadTool,
 )
 _SHELL_EXIT_RE = re.compile(r"^Command completed with exit code (\d+)\b")
 _NO_RETURN_PLACEHOLDER = (
@@ -32,24 +40,22 @@ _NO_RETURN_PLACEHOLDER = (
 _DIRECT_FAIL_PREFIX = "Direct tool delivery failed or is unconfirmed:"
 
 
-def _execution_error_result(message: str) -> CallToolResult:
-    return CallToolResult(
-        isError=True, content=[TextContent(type="text", text=message)]
-    )
+@dataclass
+class _ToolCall:
+    delivery_error: Exception | None = None
+    python_result: CallToolResult | None = None
+
+
+_CURRENT_CALL: ContextVar[_ToolCall | None] = ContextVar(
+    "_better_slack_call", default=None
+)
 
 
 def record_direct_send_error(exc: Exception) -> None:
-    """Record a failed direct tool delivery within the active executor turn."""
-    state = getattr(FunctionToolExecutor, _STATE_ATTR, None)
-    if not (
-        state
-        and state.get("active")
-        and state["settings"].enable_structured_tool_errors
-    ):
-        return
-    bucket = _DIRECT_SEND_ERROR.get()
-    if bucket is not None:
-        bucket.append(exc)
+    """Capture a failed Slack send before the executor converts it to None."""
+    call = _CURRENT_CALL.get()
+    if call is not None:
+        call.delivery_error = exc
 
 
 def _is_shell_failure_text(text: str, action: str | None = None) -> bool:
@@ -115,258 +121,147 @@ def _is_message_tool_error(text: str) -> bool:
     return not any(part in text for part in _NON_EXEC_MESSAGE_SUBSTRINGS)
 
 
-def install() -> callable:
-    """Install structured tool error patches with generation-safe reload cleanup."""
-    state = getattr(FunctionToolExecutor, _STATE_ATTR, None)
-    first_install = state is None
-    if first_install:
-        state = {"active": False, "generation": None}
+def _failed(tool, item: CallToolResult, action: str | None) -> bool:
+    if len(item.content) != 1 or not isinstance(item.content[0], TextContent):
+        return False
+    text = item.content[0].text
+    if isinstance(
+        tool, (computer_tools.ExecuteShellTool, computer_tools.ShellSessionTool)
+    ):
+        return _is_shell_failure_text(text, action)
+    if isinstance(tool, SendMessageToUserTool):
+        return _is_message_tool_error(text)
+    if isinstance(tool, _FILE_AND_PYTHON_TOOLS):
+        return _is_fs_or_python_error(text)
+    return False
 
-    async def execute_local(original, cls, tool, run_context, **tool_args):
-        errors: list[Exception] = []
-        saw_error_result = False
-        token = _DIRECT_SEND_ERROR.set(errors)
-        try:
-            async for item in original(tool, run_context, **tool_args):
-                if isinstance(item, CallToolResult) and item.isError:
-                    saw_error_result = True
-                if item is None and errors and not saw_error_result:
+
+async def _execute_local(results, tool, action):
+    call = _ToolCall()
+    token = _CURRENT_CALL.set(call)
+    saw_error = False
+    try:
+        async with aclosing(results):
+            async for item in results:
+                if isinstance(item, CallToolResult):
+                    if (
+                        not item.isError
+                        and item is not call.python_result
+                        and _failed(tool, item, action)
+                    ):
+                        item = item.model_copy(update={"isError": True})
+                    saw_error |= item.isError
+                elif item is None and call.delivery_error is not None and not saw_error:
                     yield CallToolResult(
                         isError=True,
                         content=[
                             TextContent(
                                 type="text",
-                                text=f"{_DIRECT_FAIL_PREFIX} {errors[-1]!s}",
+                                text=f"{_DIRECT_FAIL_PREFIX} {call.delivery_error}",
                             )
                         ],
                     )
+                    call.delivery_error = None
+                # None is also the runner's signal to end a direct-delivery turn.
                 yield item
-        finally:
-            _DIRECT_SEND_ERROR.reset(token)
+    finally:
+        _CURRENT_CALL.reset(token)
 
-    async def handle_function_tools(original, self, req, llm_response):
-        async for result in original(self, req, llm_response):
-            blocks = getattr(result, "tool_call_result_blocks", None)
+
+async def _handle_function_tools(results):
+    async with aclosing(results):
+        async for result in results:
             if (
-                getattr(result, "kind", None) == "tool_call_result_blocks"
-                and isinstance(blocks, list)
-                and len(blocks) > 1
+                result.kind == "tool_call_result_blocks"
+                and result.tool_call_result_blocks
             ):
+                blocks = result.tool_call_result_blocks
                 failed_ids = {
                     b.tool_call_id
                     for b in blocks
-                    if isinstance(getattr(b, "content", None), str)
+                    if isinstance(b.content, str)
                     and b.content.startswith(_DIRECT_FAIL_PREFIX)
                 }
                 if failed_ids:
-                    filtered = [
+                    blocks[:] = [
                         b
                         for b in blocks
                         if not (
                             b.tool_call_id in failed_ids
-                            and isinstance(getattr(b, "content", None), str)
+                            and isinstance(b.content, str)
                             and b.content.startswith(_NO_RETURN_PLACEHOLDER)
                         )
                     ]
-                    if len(filtered) != len(blocks):
-                        blocks[:] = filtered
             yield result
 
-    async def handle_python_result(original, output, ctx):
-        resp = await original(output, ctx)
-        data = output.get("data") if isinstance(output, dict) else None
-        if (
-            isinstance(resp, CallToolResult)
-            and isinstance(data, dict)
-            and data.get("error")
-        ):
-            resp.isError = True
-        return resp
 
-    def wrap_str_tool(kind: str):
-        async def handler(original, self, context, *args, **kwargs):
-            result = await original(self, context, *args, **kwargs)
-            if not isinstance(result, str):
-                return result
-            if kind == "shell":
-                action = kwargs.get("action")
-                if _is_shell_failure_text(result, action=action):
-                    return _execution_error_result(result)
-            elif kind == "message":
-                if _is_message_tool_error(result):
-                    return _execution_error_result(result)
-            elif _is_fs_or_python_error(result):
-                return _execution_error_result(result)
-            return result
+async def _handle_python_result(original, result, agent_context):
+    response = await original(result, agent_context)
+    # Successful stdout may itself start with "error:". Use the runtime's error field.
+    if result.get("data", {}).get("error"):
+        response.isError = True
+    call = _CURRENT_CALL.get()
+    if call is not None:
+        call.python_result = response
+    return response
 
-        return handler
+
+def install() -> Callable[[], None]:
+    """Limit tool result processing to executions owned by a Slack event."""
+    state = getattr(FunctionToolExecutor, _STATE_ATTR, None)
+    if state is None:
+        state = {}
+
+        def enabled(event):
+            return (
+                state
+                and state["settings"].enable_structured_tool_errors
+                and isinstance(event, SlackMessageEvent)
+            )
+
+        execute = FunctionToolExecutor._execute_local.__func__
+        handle = ToolLoopAgentRunner._handle_function_tools
+        python_result = computer_python.handle_result
+
+        @classmethod
+        @wraps(execute)
+        def execute_local(cls, tool, run_context, **tool_args):
+            results = execute(cls, tool, run_context, **tool_args)
+            if enabled(run_context.context.event):
+                return state["execute_local"](results, tool, tool_args.get("action"))
+            return results
+
+        @wraps(handle)
+        def handle_function_tools(self, req, llm_response):
+            results = handle(self, req, llm_response)
+            if enabled(getattr(self.run_context.context, "event", None)):
+                return state["handle_function_tools"](results)
+            return results
+
+        @wraps(python_result)
+        async def handle_result(result, agent_context):
+            if enabled(agent_context.event):
+                return await state["handle_result"](
+                    python_result, result, agent_context
+                )
+            return await python_result(result, agent_context)
+
+        FunctionToolExecutor._execute_local = execute_local
+        ToolLoopAgentRunner._handle_function_tools = handle_function_tools
+        computer_python.handle_result = handle_result
+        setattr(FunctionToolExecutor, _STATE_ATTR, state)
 
     generation = object()
-
-    def make_async_dispatch(handler_key: str, orig: Any):
-        @wraps(orig)
-        async def wrapper(*args, **kwargs):
-            if state["active"] and state["settings"].enable_structured_tool_errors:
-                return await state[handler_key](orig, *args, **kwargs)
-            return await orig(*args, **kwargs)
-
-        return wrapper
-
-    def make_asyncgen_dispatch(handler_key: str, orig: Any):
-        @wraps(orig)
-        async def wrapper(*args, **kwargs):
-            if state["active"] and state["settings"].enable_structured_tool_errors:
-                async with aclosing(state[handler_key](orig, *args, **kwargs)) as items:
-                    async for item in items:
-                        yield item
-            else:
-                async with aclosing(orig(*args, **kwargs)) as items:
-                    async for item in items:
-                        yield item
-
-        return wrapper
-
-    targets: list[tuple[Any, str, str, Any, str]] = [
-        (
-            FunctionToolExecutor,
-            "_execute_local",
-            "execute_local",
-            execute_local,
-            "cls_asyncgen",
-        ),
-        (
-            ToolLoopAgentRunner,
-            "_handle_function_tools",
-            "handle_function_tools",
-            handle_function_tools,
-            "asyncgen",
-        ),
-        (
-            computer_python,
-            "handle_result",
-            "handle_python_result",
-            handle_python_result,
-            "async",
-        ),
-        (SendMessageToUserTool, "call", "msg_call", wrap_str_tool("message"), "async"),
-        (
-            computer_python.PythonTool,
-            "call",
-            "py_call",
-            wrap_str_tool("fs_py"),
-            "async",
-        ),
-        (
-            computer_python.LocalPythonTool,
-            "call",
-            "lpy_call",
-            wrap_str_tool("fs_py"),
-            "async",
-        ),
-        (
-            computer_shell.ExecuteShellTool,
-            "call",
-            "sh_call",
-            wrap_str_tool("shell"),
-            "async",
-        ),
-        (
-            computer_shell.ShellSessionTool,
-            "call",
-            "shs_call",
-            wrap_str_tool("shell"),
-            "async",
-        ),
-        (computer_fs.FileReadTool, "call", "fr_call", wrap_str_tool("fs_py"), "async"),
-        (computer_fs.FileWriteTool, "call", "fw_call", wrap_str_tool("fs_py"), "async"),
-        (computer_fs.FileEditTool, "call", "fe_call", wrap_str_tool("fs_py"), "async"),
-        (computer_fs.GrepTool, "call", "gr_call", wrap_str_tool("fs_py"), "async"),
-        (
-            computer_fs.FileUploadTool,
-            "call",
-            "fu_call",
-            wrap_str_tool("fs_py"),
-            "async",
-        ),
-        (
-            computer_fs.FileDownloadTool,
-            "call",
-            "fd_call",
-            wrap_str_tool("fs_py"),
-            "async",
-        ),
-    ]
-
-    handlers: dict[str, Any] = {
-        "active": True,
-        "generation": generation,
-        "settings": SETTINGS,
-    }
-    for _, _, key, fn, _ in targets:
-        handlers[key] = fn
-
-    if first_install:
-        state.update({**handlers, "active": False})
-        installed: list[tuple[Any, str, Any, Any]] = []
-        try:
-            for target, attr, key, _, mode in targets:
-                raw = (
-                    target.__dict__.get(attr)
-                    if isinstance(target, type)
-                    else getattr(target, attr)
-                )
-                if raw is None:
-                    raw = getattr(target, attr)
-                if mode == "cls_asyncgen":
-                    # Bind classmethod safely at call time.
-                    orig_fn = raw.__func__
-
-                    @wraps(orig_fn)
-                    async def _cls_wrapper(
-                        cls, *args, _orig=orig_fn, _key=key, **kwargs
-                    ):
-                        if (
-                            state["active"]
-                            and state["settings"].enable_structured_tool_errors
-                        ):
-                            async with aclosing(
-                                state[_key](
-                                    lambda *a, **kw: _orig(cls, *a, **kw),
-                                    cls,
-                                    *args,
-                                    **kwargs,
-                                )
-                            ) as items:
-                                async for item in items:
-                                    yield item
-                        else:
-                            async with aclosing(_orig(cls, *args, **kwargs)) as items:
-                                async for item in items:
-                                    yield item
-
-                    dispatch: Any = classmethod(_cls_wrapper)
-                elif mode == "asyncgen":
-                    dispatch = make_asyncgen_dispatch(key, raw)
-                else:
-                    dispatch = make_async_dispatch(key, raw)
-                setattr(target, attr, dispatch)
-                installed.append((target, attr, raw, dispatch))
-            setattr(FunctionToolExecutor, _STATE_ATTR, state)
-        except Exception:
-            for target, attr, raw, dispatch in reversed(installed):
-                cur = (
-                    target.__dict__.get(attr)
-                    if isinstance(target, type)
-                    else getattr(target, attr, None)
-                )
-                if cur is dispatch:
-                    setattr(target, attr, raw)
-            raise
-
-    state.update(handlers)
+    state.update(
+        generation=generation,
+        settings=SETTINGS,
+        execute_local=_execute_local,
+        handle_function_tools=_handle_function_tools,
+        handle_result=_handle_python_result,
+    )
 
     def remove() -> None:
-        if state["generation"] is generation:
-            state["active"] = False
+        if state.get("generation") is generation:
+            state.clear()
 
     return remove

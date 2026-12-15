@@ -1,9 +1,9 @@
-"""Runtime patches for present_turn, InternalAgentSubStage, and Context.send_message."""
+"""Coordinate Slack streaming turns and close interrupted presentations."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from functools import wraps
 from typing import Any
@@ -16,11 +16,7 @@ from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
     internal as internal_mod,
 )
-from astrbot.core.platform.astr_message_event import current_message_event
-from astrbot.core.platform.message_session import MessageSession
-from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
-from astrbot.core.star.context import Context
 
 from .config_state import SETTINGS
 from .slack_patch import ensure_event_attrs
@@ -56,41 +52,21 @@ class _TurnEventProxy:
 async def _slack_present_turn(
     original_present_turn: Any,
     turn: Any,
-    *,
-    streaming: bool,
-    emit_output: bool = True,
-    stream_to_general: bool = False,
-    show_tool_use: bool = True,
-    show_tool_call_result: bool = False,
-    show_reasoning: bool = False,
-    buffer_intermediate_messages: bool = False,
-    context: Any = None,
+    **options: Any,
 ) -> AsyncGenerator[MessageChain, None]:
     event = turn.input.event
     ensure_event_attrs(event)
     event.bind_agent_turn(turn)
     native_cards = (
-        emit_output
-        and show_tool_use
-        and getattr(event, "native_task_cards", False) is True
+        options.get("emit_output", True)
+        and options.get("show_tool_use", True)
+        and event.native_task_cards
         and event.get_extra("action_type") != "live"
     )
     if not native_cards:
         proxy = _TurnEventProxy(turn, event)
         try:
-            async with aclosing(
-                original_present_turn(
-                    proxy,
-                    streaming=streaming,
-                    emit_output=emit_output,
-                    stream_to_general=stream_to_general,
-                    show_tool_use=show_tool_use,
-                    show_tool_call_result=show_tool_call_result,
-                    show_reasoning=show_reasoning,
-                    buffer_intermediate_messages=buffer_intermediate_messages,
-                    context=context,
-                )
-            ) as outputs:
+            async with aclosing(original_present_turn(proxy, **options)) as outputs:
                 async for chain in outputs:
                     yield chain
         finally:
@@ -146,19 +122,8 @@ async def _slack_present_turn(
 
     async def produce() -> None:
         try:
-            async with aclosing(
-                original_present_turn(
-                    proxy,
-                    streaming=streaming,
-                    emit_output=emit_output,
-                    stream_to_general=stream_to_general,
-                    show_tool_use=False,
-                    show_tool_call_result=show_tool_call_result,
-                    show_reasoning=show_reasoning,
-                    buffer_intermediate_messages=buffer_intermediate_messages,
-                    context=context,
-                )
-            ) as outputs:
+            options["show_tool_use"] = False
+            async with aclosing(original_present_turn(proxy, **options)) as outputs:
                 async for chain in outputs:
                     await emit_sync(chain)
         finally:
@@ -182,242 +147,82 @@ async def _slack_present_turn(
         event.bind_agent_turn(None)
 
 
-def install() -> callable:
-    """Install pipeline, present_turn, and Context.send_message runtime hooks."""
-    state = getattr(Context, _STATE_ATTR, None)
-    first_install = state is None
-    if first_install:
-        state = {"active": False, "generation": None}
+async def _present_turn(original, turn, **options):
+    event = turn.input.event
+    gen = _slack_present_turn(original, turn, **options)
+    event._better_slack_chains = gen
+    try:
+        async with aclosing(gen):
+            async for chain in gen:
+                yield chain
+    finally:
+        if event._better_slack_chains is gen:
+            event._better_slack_chains = None
 
-    async def present_turn_handler(
-        original,
-        turn: Any,
-        *,
-        streaming: bool,
-        emit_output: bool = True,
-        stream_to_general: bool = False,
-        show_tool_use: bool = True,
-        show_tool_call_result: bool = False,
-        show_reasoning: bool = False,
-        buffer_intermediate_messages: bool = False,
-        context: Any = None,
-    ) -> AsyncGenerator[MessageChain, None]:
-        event = turn.input.event
-        if not (
-            SETTINGS.enable_progressive_streaming
-            and isinstance(event, SlackMessageEvent)
-            and streaming
-            and not stream_to_general
-        ):
-            async with aclosing(
-                original(
-                    turn,
-                    streaming=streaming,
-                    emit_output=emit_output,
-                    stream_to_general=stream_to_general,
-                    show_tool_use=show_tool_use,
-                    show_tool_call_result=show_tool_call_result,
-                    show_reasoning=show_reasoning,
-                    buffer_intermediate_messages=buffer_intermediate_messages,
-                    context=context,
-                )
-            ) as outputs:
-                async for chain in outputs:
-                    yield chain
-            return
 
-        gen = _slack_present_turn(
-            original,
-            turn,
-            streaming=streaming,
-            emit_output=emit_output,
-            stream_to_general=stream_to_general,
-            show_tool_use=show_tool_use,
-            show_tool_call_result=show_tool_call_result,
-            show_reasoning=show_reasoning,
-            buffer_intermediate_messages=buffer_intermediate_messages,
-            context=context,
-        )
-        event._better_slack_chains = gen
-        try:
-            async with aclosing(gen) as outputs:
-                async for chain in outputs:
-                    yield chain
-        finally:
-            if getattr(event, "_better_slack_chains", None) is gen:
-                event._better_slack_chains = None
+async def _process(stages, event):
+    try:
+        async with aclosing(stages):
+            async for item in stages:
+                yield item
+    finally:
+        chains = getattr(event, "_better_slack_chains", None)
+        if chains is not None:
+            await chains.aclose()
+            event._better_slack_chains = None
+        event.bind_agent_turn(None)
 
-    async def internal_process_handler(original, self, event, *args, **kwargs):
-        try:
-            async with aclosing(original(self, event, *args, **kwargs)) as stages:
-                async for item in stages:
-                    yield item
-        finally:
-            chains = getattr(event, "_better_slack_chains", None)
-            if chains is not None:
-                event._better_slack_chains = None
-                await chains.aclose()
-            if isinstance(event, SlackMessageEvent):
-                event.bind_agent_turn(None)
 
-    async def send_message_handler(
-        original,
-        self,
-        session: str | MessageSession,
-        message_chain: MessageChain,
-    ) -> bool:
-        if not SETTINGS.enable_progressive_streaming:
-            return await original(self, session, message_chain)
-        event = current_message_event.get()
-        if not (
-            isinstance(event, SlackMessageEvent)
-            and getattr(event, "_execution_active", False)
-            and event.get_platform_name() == "slack"
-            and event.unified_msg_origin == str(session)
-            and isinstance(getattr(event.message_obj, "raw_message", None), dict)
-            and (
-                bool(event.message_obj.raw_message.get("thread_ts"))
-                or getattr(event, "_stream", None) is not None
-                or getattr(event, "_agent_turn", None) is not None
-            )
-        ):
-            return await original(self, session, message_chain)
+def install() -> Callable[[], None]:
+    """Route only Slack streaming turns through the presentation hooks."""
+    stage = internal_mod.InternalAgentSubStage
+    state = getattr(stage, _STATE_ATTR, None)
+    if state is None:
+        state = {}
 
-        if isinstance(session, str):
-            session = MessageSession.from_str(session)
-        for platform in self.platform_manager.platform_insts:
-            if platform.meta().id == session.platform_name:
-                if platform.meta().name != "slack":
-                    return await original(self, session, message_chain)
-                await event.send(message_chain)
-                settings = self.get_config(umo=str(session)).get(
-                    "provider_ltm_settings",
-                    {},
-                )
-                if session.message_type == MessageType.GROUP_MESSAGE and settings.get(
-                    "group_message_history_enable", False
+        def wrap_present(original):
+            @wraps(original)
+            def dispatch(turn, **options):
+                if (
+                    state
+                    and state["settings"].enable_progressive_streaming
+                    and isinstance(turn.input.event, SlackMessageEvent)
+                    and options["streaming"]
+                    and not options.get("stream_to_general")
                 ):
-                    try:
-                        await self.message_history_manager.insert_message_chain(
-                            platform_id=session.platform_id,
-                            user_id=str(session),
-                            message_chain=message_chain,
-                            role="bot",
-                            sender_id="bot",
-                            sender_name="bot",
-                            max_messages=max(
-                                1,
-                                int(settings.get("group_message_max_cnt", 300)),
-                            ),
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        from astrbot.api import logger
+                    return state["present"](original, turn, **options)
+                return original(turn, **options)
 
-                        logger.warning(
-                            "Failed to insert Slack group message history: %s",
-                            exc,
-                        )
-                return True
-        return False
+            return dispatch
+
+        original_process = stage.process
+
+        @wraps(original_process)
+        def process(self, event, *args, **kwargs):
+            stages = original_process(self, event, *args, **kwargs)
+            if (
+                state
+                and state["settings"].enable_progressive_streaming
+                and isinstance(event, SlackMessageEvent)
+            ):
+                return state["process"](stages, event)
+            return stages
+
+        agent_output_mod.present_turn = wrap_present(agent_output_mod.present_turn)
+        internal_mod.present_turn = wrap_present(internal_mod.present_turn)
+        stage.process = process
+        setattr(stage, _STATE_ATTR, state)
 
     generation = object()
-    handlers = {
-        "active": True,
-        "generation": generation,
-        "present_turn": present_turn_handler,
-        "internal_process": internal_process_handler,
-        "send_message": send_message_handler,
-    }
-
-    if first_install:
-        state.update({**handlers, "active": False})
-        orig_present_turn = agent_output_mod.present_turn
-        orig_internal_present_turn = internal_mod.present_turn
-        orig_internal_process = internal_mod.InternalAgentSubStage.process
-        orig_send_message = Context.send_message
-
-        @wraps(orig_present_turn)
-        async def present_turn_dispatch(*args, **kwargs):
-            if state["active"]:
-                async with aclosing(
-                    state["present_turn"](orig_present_turn, *args, **kwargs)
-                ) as outputs:
-                    async for item in outputs:
-                        yield item
-            else:
-                async with aclosing(orig_present_turn(*args, **kwargs)) as outputs:
-                    async for item in outputs:
-                        yield item
-
-        @wraps(orig_internal_process)
-        async def internal_process_dispatch(self, event, *args, **kwargs):
-            if state["active"]:
-                async with aclosing(
-                    state["internal_process"](
-                        orig_internal_process, self, event, *args, **kwargs
-                    )
-                ) as stages:
-                    async for item in stages:
-                        yield item
-            else:
-                async with aclosing(
-                    orig_internal_process(self, event, *args, **kwargs)
-                ) as stages:
-                    async for item in stages:
-                        yield item
-
-        @wraps(orig_send_message)
-        async def send_message_dispatch(self, session, message_chain):
-            if state["active"]:
-                return await state["send_message"](
-                    orig_send_message, self, session, message_chain
-                )
-            return await orig_send_message(self, session, message_chain)
-
-        installed: list[tuple[Any, str, Any, Any]] = []
-        try:
-            agent_output_mod.present_turn = present_turn_dispatch
-            installed.append(
-                (
-                    agent_output_mod,
-                    "present_turn",
-                    orig_present_turn,
-                    present_turn_dispatch,
-                )
-            )
-            internal_mod.present_turn = present_turn_dispatch
-            installed.append(
-                (
-                    internal_mod,
-                    "present_turn",
-                    orig_internal_present_turn,
-                    present_turn_dispatch,
-                )
-            )
-            internal_mod.InternalAgentSubStage.process = internal_process_dispatch
-            installed.append(
-                (
-                    internal_mod.InternalAgentSubStage,
-                    "process",
-                    orig_internal_process,
-                    internal_process_dispatch,
-                )
-            )
-            Context.send_message = send_message_dispatch
-            installed.append(
-                (Context, "send_message", orig_send_message, send_message_dispatch)
-            )
-            setattr(Context, _STATE_ATTR, state)
-        except Exception:
-            for target, attr, raw, dispatch in reversed(installed):
-                if getattr(target, attr, None) is dispatch:
-                    setattr(target, attr, raw)
-            raise
-
-    state.update(handlers)
+    state.update(
+        generation=generation,
+        settings=SETTINGS,
+        present=_present_turn,
+        process=_process,
+    )
 
     def remove() -> None:
-        if state["generation"] is generation:
-            state["active"] = False
+        if state.get("generation") is generation:
+            state.clear()
 
     return remove

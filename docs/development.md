@@ -10,15 +10,16 @@
 - `slack_stream.py`: manages `SlackMessageStream` (native thread `chat.startStream` / `chat.appendStream` / `chat.stopStream` vs in-place `chat.postMessage` / `chat.update` edits), per-`AsyncWebClient` capability caching, rate-limit backoff, pause flushing, and safe fallback on `no_text` rejections.
 - `slack_task_cards.py`: manages opt-in threaded `plan` progress cards and compact in-place text fallback with isolated 3s timeouts, rate-limit coalescing, single-shot renewal, and cancellation sealing.
 - `slack_patch.py`: generation-guarded hooks on `SlackMessageEvent`, `SlackAdapter`, `SlackWebhookClient`, `platform_registry`, and `CONFIG_METADATA_2` (plus `rebind_running_adapters()` for hot-install/unload).
-- `pipeline_patch.py`: generation-guarded hooks on `present_turn`, `InternalAgentSubStage.process`, and `Context.send_message` to coordinate stream ordering, thread retention, tool progress events, and generator cleanup.
-- `tool_error_patch.py`: generation-guarded hooks on `FunctionToolExecutor._execute_local`, `ToolLoopAgentRunner._handle_function_tools`, `SendMessageToUserTool`, and built-in computer tools so execution and direct-delivery errors become structured `CallToolResult(isError=True)` responses.
+- `pipeline_patch.py` coordinates Slack streaming, task progress and generator cleanup through `present_turn` and `InternalAgentSubStage.process`.
+- `tool_error_patch.py` classifies built-in tool results in `FunctionToolExecutor._execute_local` for Slack events. The Python result hook distinguishes runtime errors from printed text. The runner hook removes a redundant delivery placeholder while preserving the signal that ends the turn.
 
 ## Runtime hooks and lifecycle safety
 
-- **Generation guards**: Each hook module stores a state dict on the patched target class (`_STATE_ATTR`) keyed by a per-install `generation` token. Reloading updates active handlers in place; calling a stale `remove()` closure is a no-op, and unloading flips `state["active"] = False` while leaving wrapper chains intact if another plugin also wrapped the same target.
+- **Platform scope**. Shared entry points check the execution's `SlackMessageEvent` and pass other platforms through to AstrBot. Tool classes and `Context.send_message` retain their original methods. The Slack adapter checks the active event and destination before inheriting a thread. AstrBot handles session parsing, tracing and history.
+- **Generation guards**. Reloading updates handlers and settings on the target class. Only the current generation can deactivate its handlers. Dispatchers stay in place so unloading does not overwrite wrappers installed by other plugins.
 - **Hot-rebind on live adapters**: Because `SlackAdapter` captures bound handler methods on `webhook_client.event_handler` and `socket_client.event_handler` during adapter initialization, `rebind_running_adapters()` updates live adapter metadata and client handlers on `initialize()` and restores original `support_streaming_message` flags on `terminate()`.
-- **Async generator teardown**: Wrapper async generators (`present_turn_dispatch`, `internal_process_dispatch`, and tool executor wrappers) wrap inner generators with `async with aclosing(...)` so cancellations and downstream `RespondStage` errors immediately unwind upstream turns and release locks.
-- **Coexistence with AstrBot core bug fixes**: `execute_local` tracks `saw_error_result` so if AstrBot core already emits `CallToolResult(isError=True)` before yielding `None`, the plugin does not inject a duplicate error block.
+- **Async generator teardown**. Slack handlers close the upstream generators with `aclosing` when a response is cancelled or fails.
+- **Direct delivery**. AstrBot ends a direct-delivery turn on `None`. The Slack executor preserves that signal and reports a failed send once, including when core already supplied the error result.
 
 ## Local checks
 

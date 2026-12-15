@@ -25,6 +25,7 @@ from astrbot.api.message_components import (
 )
 from astrbot.api.platform import Platform
 from astrbot.core.config.default import CONFIG_METADATA_2
+from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.platform.register import platform_registry
 from astrbot.core.platform.sources.slack.client import SlackWebhookClient
 from astrbot.core.platform.sources.slack.slack_adapter import SlackAdapter
@@ -472,57 +473,58 @@ def install() -> callable:
                     self._output_changed.set()
 
     async def event_send(original, self, message: MessageChain) -> None:
-        if not SETTINGS.enable_progressive_streaming:
-            await original(self, message)
-            return
-        ensure_event_attrs(self)
         try:
-            turn = self._agent_turn
-            if (
-                turn is not None
-                and asyncio.current_task() is not self._output_task
-                and (
-                    self._stream is None
-                    or asyncio.current_task() is not self._stream.task
-                )
-            ):
-                boundary = _turn_event_count(turn)
-                while self._output_consumed < boundary:
-                    self._output_changed.clear()
-                    if self._agent_turn is not turn:
-                        raise RuntimeError("Slack output presentation has ended")
-                    await self._output_changed.wait()
-            stream = self._stream
-            external = stream is not None and asyncio.current_task() is not stream.task
-            async with stream.lock if external else nullcontext():
-                if external:
-                    try:
-                        await stream._flush(final=True)
-                    except (Exception, asyncio.CancelledError) as exc:
-                        stream.error = exc
-                        raise
-                result = self.get_result()
-                plain_texts = {
-                    segment.text
-                    for segment in (result.chain if result else [])
-                    if isinstance(segment, Plain)
-                }
-                raw = getattr(self.message_obj, "raw_message", None)
-                raw = raw if isinstance(raw, dict) else {}
-                await _send_message_enhanced(
-                    message,
-                    self.web_client,
-                    channel_id=raw.get("channel")
-                    or self.get_group_id()
-                    or self.get_sender_id(),
-                    plain_texts=plain_texts,
-                    thread_ts=raw.get("thread_ts"),
-                )
-                await AstrMessageEvent.send(self, message)
+            if not SETTINGS.enable_progressive_streaming:
+                return await original(self, message)
+            await deliver_to_event(self, message)
+            await AstrMessageEvent.send(self, message)
         except Exception as exc:
-            if getattr(message, "type", None) == "tool_direct_result":
+            if message.type == "tool_direct_result":
                 record_direct_send_error(exc)
             raise
+
+    async def deliver_to_event(self, message: MessageChain) -> None:
+        ensure_event_attrs(self)
+        turn = self._agent_turn
+        if (
+            turn is not None
+            and asyncio.current_task() is not self._output_task
+            and (
+                self._stream is None or asyncio.current_task() is not self._stream.task
+            )
+        ):
+            boundary = _turn_event_count(turn)
+            while self._output_consumed < boundary:
+                self._output_changed.clear()
+                if self._agent_turn is not turn:
+                    raise RuntimeError("Slack output presentation has ended")
+                await self._output_changed.wait()
+        stream = self._stream
+        external = stream is not None and asyncio.current_task() is not stream.task
+        async with stream.lock if external else nullcontext():
+            if external:
+                try:
+                    await stream._flush(final=True)
+                except (Exception, asyncio.CancelledError) as exc:
+                    stream.error = exc
+                    raise
+            result = self.get_result()
+            plain_texts = {
+                segment.text
+                for segment in (result.chain if result else [])
+                if isinstance(segment, Plain)
+            }
+            raw = getattr(self.message_obj, "raw_message", None)
+            raw = raw if isinstance(raw, dict) else {}
+            await self._send_message(
+                message,
+                self.web_client,
+                channel_id=raw.get("channel")
+                or self.get_group_id()
+                or self.get_sender_id(),
+                plain_texts=plain_texts,
+                thread_ts=raw.get("thread_ts"),
+            )
 
     async def event_send_streaming(
         original,
@@ -575,17 +577,24 @@ def install() -> callable:
         return meta
 
     async def adapter_send_by_session(original, self, session, message_chain):
-        if not SETTINGS.enable_progressive_streaming:
-            return await original(self, session, message_chain)
-        channel_id = session.session_id
-        if session.message_type.value == "GroupMessage":
-            channel_id = channel_id.split("_")[-1]
-        await _send_message_enhanced(
-            message=message_chain,
-            web_client=self.web_client,
-            channel_id=channel_id,
-        )
-        return await Platform.send_by_session(self, session, message_chain)
+        event = current_message_event.get()
+        if (
+            SETTINGS.enable_progressive_streaming
+            and isinstance(event, SlackMessageEvent)
+            and event._execution_active
+            and event.unified_msg_origin == str(session)
+            and isinstance(event.message_obj.raw_message, dict)
+            and (
+                event.message_obj.raw_message.get("thread_ts")
+                or getattr(event, "_stream", None) is not None
+                or getattr(event, "_agent_turn", None) is not None
+            )
+        ):
+            # Context.send_message owns tracing and history for session sends.
+            await deliver_to_event(event, message_chain)
+            event._has_send_oper = True
+            return await Platform.send_by_session(self, session, message_chain)
+        return await original(self, session, message_chain)
 
     def adapter_create_event(original, self, message):
         event = original(self, message)
@@ -748,33 +757,24 @@ def install() -> callable:
                 SlackMessageEvent.bind_agent_turn = bind_agent_turn
             if "iter_agent_output" not in SlackMessageEvent.__dict__:
                 SlackMessageEvent.iter_agent_output = iter_agent_output
-            orig_send_msg = SlackMessageEvent.__dict__.get("_send_message")
+            original_send = SlackMessageEvent._send_message
 
             @staticmethod
-            async def _send_message_dispatch(
-                message: MessageChain,
-                web_client: AsyncWebClient,
-                channel_id: str,
-                plain_texts: set[str] | None = None,
-                thread_ts: str | None = None,
-            ) -> None:
+            @wraps(original_send)
+            async def send_message(*args, **kwargs):
                 if state["active"] and state["settings"].enable_progressive_streaming:
-                    await state["send_message"](
-                        message, web_client, channel_id, plain_texts, thread_ts
-                    )
-                elif orig_send_msg is not None:
-                    raw_fn = getattr(orig_send_msg, "__func__", orig_send_msg)
-                    await raw_fn(message, web_client, channel_id, plain_texts)
+                    return await state["send_message"](*args, **kwargs)
+                return await original_send(*args, **kwargs)
 
-            SlackMessageEvent._send_message = _send_message_dispatch
             installed.append(
                 (
                     SlackMessageEvent,
                     "_send_message",
-                    orig_send_msg,
-                    _send_message_dispatch,
+                    SlackMessageEvent.__dict__["_send_message"],
+                    send_message,
                 )
             )
+            SlackMessageEvent._send_message = send_message
             setattr(SlackMessageEvent, _STATE_ATTR, state)
         except Exception:
             for target, attr, raw, dispatch in reversed(installed):

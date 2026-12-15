@@ -99,7 +99,7 @@ Task progress cards are off by default and appear inside threaded streaming repl
 - **Unified Webhook & Socket Mode dedup**: Tracks in-flight and recently handled Slack event IDs (up to 10,000 entries, 10-minute retention).
   - Duplicate webhook deliveries arriving while an event is still processing return HTTP `503` so Slack safely retries instead of dropping or duplicating replies;
   - Failed conversions, queue errors, or cancellations release the pending lock immediately so retries can succeed.
-- **Structured tool errors**: Marks failed direct message/image sends, `send_message_to_user` failures, and built-in computer tool failures (Shell, Python, file tools) as real tool execution errors so neither the model nor progress cards mistake a failure for success.
+- **Structured tool errors**: For tools invoked by Slack messages, marks failed direct message/image sends, `send_message_to_user` failures, and built-in computer tool failures (Shell, Python, file tools) as real tool execution errors so neither the model nor progress cards mistake a failure for success.
 
 ## Plugin settings
 
