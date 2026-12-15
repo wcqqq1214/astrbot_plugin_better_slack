@@ -14,7 +14,9 @@ from astrbot.api.message_components import At, Plain, Reply
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
+from .slack_activity import stream_close_options
 from .slack_markdown import split_slack_markdown
+from .slack_threads import reply_target, reply_visible
 
 if TYPE_CHECKING:
     from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
@@ -81,13 +83,10 @@ class SlackMessageStream:
 
         self.event = event
         self.client = event.web_client
-        raw = getattr(event.message_obj, "raw_message", None)
-        raw = raw if isinstance(raw, dict) else {}
-        self.channel = (
-            raw.get("channel") or event.get_group_id() or event.get_sender_id()
-        )
-        self.thread = raw.get("thread_ts")
-        self.team = raw.get("user_team") or raw.get("team")
+        target = reply_target(event)
+        self.channel = target.channel
+        self.thread = target.thread
+        self.team = target.team
         self.native = (
             bool(self.thread)
             and self.client not in _UNSUPPORTED_STREAM_CLIENTS
@@ -104,12 +103,26 @@ class SlackMessageStream:
         self.error: Exception | asyncio.CancelledError | None = None
         self.task_cards = SlackTaskCards(event) if event.native_task_cards else None
 
+    async def _stop_stream(self) -> None:
+        if self.ts in self.event.get_extra("better_slack_closed_streams", ()):
+            return
+        await slack_api_request(
+            self.client,
+            "chat_stopStream",
+            channel=self.channel,
+            ts=self.ts,
+            **stream_close_options(self.client, self.channel, self.thread),
+        )
+
     async def _flush(self, final: bool = False) -> None:
         """Publish accumulated text, sealing it at a content boundary.
 
         Args:
             final: Close this segment even if its last update was recent.
         """
+        if self.event.get_extra("better_slack_stopped"):
+            self.text = ""
+            return
         if self.error is not None:
             raise self.error
         if not self.text.strip():
@@ -134,9 +147,7 @@ class SlackMessageStream:
         # the existing head in place instead of appending overlapping characters.
         if self.native and self.sent and not self.text.startswith(self.sent):
             if self.open:
-                await slack_api_request(
-                    self.client, "chat_stopStream", channel=self.channel, ts=self.ts
-                )
+                await self._stop_stream()
                 self.open = False
             self.native = False
 
@@ -170,9 +181,7 @@ class SlackMessageStream:
                     )
                 self.sent = self.text
                 if final:
-                    await slack_api_request(
-                        self.client, "chat_stopStream", channel=self.channel, ts=self.ts
-                    )
+                    await self._stop_stream()
                     self.open = False
             except Exception as exc:
                 if self.ts is None:
@@ -200,17 +209,16 @@ class SlackMessageStream:
                         # Cache only app-level capability failures, scoped to this
                         # adapter's client lifetime. Thread errors remain local.
                         _UNSUPPORTED_STREAM_CLIENTS.add(self.client)
+                elif self.event.get_extra("better_slack_stopped"):
+                    self.open = False
+                    self.text = ""
+                    return
                 else:
                     # Close without appending anything, then replace the same
                     # message with the full buffer. A timeout may have delivered
                     # the delta already; retrying that delta would duplicate it.
                     try:
-                        await slack_api_request(
-                            self.client,
-                            "chat_stopStream",
-                            channel=self.channel,
-                            ts=self.ts,
-                        )
+                        await self._stop_stream()
                         self.open = False
                     except Exception:  # noqa: BLE001
                         logger.warning(
@@ -255,10 +263,9 @@ class SlackMessageStream:
                     return
             self.sent = self.text
         if final and self.open:
-            await slack_api_request(
-                self.client, "chat_stopStream", channel=self.channel, ts=self.ts
-            )
+            await self._stop_stream()
             self.open = False
+        reply_visible(self.event)
         self.last_update = time.monotonic()
         if final:
             self.ts = None
@@ -372,8 +379,6 @@ class SlackMessageStream:
             # open. Do not repost on errors with an unknown delivery outcome.
             if self.open and self.ts:
                 try:
-                    await slack_api_request(
-                        self.client, "chat_stopStream", channel=self.channel, ts=self.ts
-                    )
+                    await self._stop_stream()
                 except Exception:  # noqa: BLE001
                     logger.warning("Slack stream cleanup failed.", exc_info=True)

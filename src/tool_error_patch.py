@@ -223,7 +223,6 @@ def install() -> Callable[[], None]:
         handle = ToolLoopAgentRunner._handle_function_tools
         python_result = computer_python.handle_result
 
-        @classmethod
         @wraps(execute)
         def execute_local(cls, tool, run_context, **tool_args):
             results = execute(cls, tool, run_context, **tool_args)
@@ -246,7 +245,7 @@ def install() -> Callable[[], None]:
                 )
             return await python_result(result, agent_context)
 
-        FunctionToolExecutor._execute_local = execute_local
+        FunctionToolExecutor._execute_local = classmethod(execute_local)
         ToolLoopAgentRunner._handle_function_tools = handle_function_tools
         computer_python.handle_result = handle_result
         setattr(FunctionToolExecutor, _STATE_ATTR, state)

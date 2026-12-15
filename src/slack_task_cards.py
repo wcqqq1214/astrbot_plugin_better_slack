@@ -4,6 +4,7 @@ import asyncio
 import re
 import time
 from copy import copy
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from astrbot.api import logger
@@ -11,10 +12,36 @@ from astrbot.api.event import MessageChain
 from astrbot.api.message_components import Json
 from slack_sdk.errors import SlackApiError
 
+from .slack_activity import stream_close_options
+from .slack_threads import reply_target
+
 if TYPE_CHECKING:
     from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
 
 _PROGRESS_REQUEST_TIMEOUT = 3.0
+_TOOL_TITLES = {
+    "astrbot_file_read_tool": "读取文件",
+    "astrbot_file_write_tool": "写入文件",
+    "astrbot_file_edit_tool": "编辑文件",
+    "astrbot_grep_tool": "搜索文件",
+    "astrbot_execute_shell": "执行命令",
+    "astrbot_execute_python": "运行 Python",
+    "astrbot_execute_ipython": "运行 Python",
+    "astrbot_execute_browser": "浏览网页",
+    "astr_kb_search": "检索知识库",
+    "send_message_to_user": "发送消息",
+    "slack_send_data": "发送表格或图表",
+    "get_group_message_history": "查询聊天记录",
+}
+
+
+@dataclass(slots=True)
+class _TaskRow:
+    id: str
+    name: str
+    started: float | None
+    count: int = 1
+    elapsed: float = 0
 
 
 class SlackTaskCards:
@@ -26,12 +53,21 @@ class SlackTaskCards:
 
     def __init__(self, event: "SlackMessageEvent") -> None:
         self.event = event
+        self.target = reply_target(event)
         self.ts: str | None = None
+        self.plan_title = "AstrBot 工具进度"
+        self.started: float | None = None
+        self.running: dict[str, _TaskRow] = {}
+        self.last_success: _TaskRow | None = None
+        self.finished = 0
+        self.failed = 0
         self.tasks: dict[str, dict] = {}
         self.pending: dict[str, dict] = {}
         self.retry_at = 0.0
         self.disabled = False
-        self.fallback = False
+        self.fallback = not callable(
+            getattr(event.web_client, "chat_startStream", None)
+        )
         self.fallback_ts: str | None = None
 
     def _fallback_text(self, *, closing: bool = False) -> str:
@@ -49,7 +85,7 @@ class SlackTaskCards:
             "error": "失败",
         }
         tasks = list({**self.tasks, **self.pending}.values())
-        lines = ["AstrBot 工具进度"]
+        lines = [self.plan_title]
         if len(tasks) > 8:
             older = tasks[:-8]
             counts = dict.fromkeys(statuses, 0)
@@ -114,6 +150,57 @@ class SlackTaskCards:
                 self.retry_at = time.monotonic() + max(1.0, delay)
             raise
 
+    def _task_update(self, data: dict, starting: bool) -> dict | None:
+        execution = str(data["id"])
+        at = data.get("at")
+        if starting:
+            name = " ".join(str(data.get("name") or "Tool").split()) or "Tool"
+            if self.last_success and self.last_success.name == name:
+                row = self.last_success
+                row.started = at
+                row.count += 1
+            else:
+                row = _TaskRow(execution, name, at)
+            self.last_success = None
+            self.running[execution] = row
+            status = "in_progress"
+        else:
+            if execution not in self.running:
+                return None
+            row = self.running.pop(execution)
+            status = "error" if data.get("is_error") else "complete"
+            self.finished += 1
+            if status == "error":
+                self.failed += 1
+            elif not self.running:
+                self.last_success = row
+            if at is not None and row.started is not None:
+                row.elapsed += at - row.started
+
+        title = _TOOL_TITLES.get(row.name, row.name)
+        if row.name.startswith("web_search_"):
+            title = "搜索网页"
+        suffix = f" ×{row.count}" if row.count > 1 else ""
+        if at is not None:
+            if self.started is None:
+                self.started = at
+            total = self.finished + len(self.running)
+            self.plan_title = (
+                f"AstrBot 工具进度 · {self.finished}/{total} · {at - self.started:.1f}s"
+            )
+            if self.failed:
+                self.plan_title += f" · {self.failed} 项失败"
+            if not starting:
+                suffix += f" · {row.elapsed:.1f}s"
+        if len(title) + len(suffix) > 120:
+            title = title[: 117 - len(suffix)].rstrip() + "..."
+        return {
+            "type": "task_update",
+            "id": row.id,
+            "title": title + suffix,
+            "status": status,
+        }
+
     async def update(self, chain: MessageChain) -> None:
         """Apply a structured tool start or result without exposing tool arguments.
 
@@ -125,39 +212,28 @@ class SlackTaskCards:
         data = chain.chain[0].data
         if not isinstance(data, dict) or not data.get("id"):
             return
-        task_id = str(data["id"])
-        if chain.type == "tool_call":
-            title = " ".join(str(data.get("name") or "Tool").split()) or "Tool"
-            if len(title) > 120:
-                title = title[:117].rstrip() + "..."
-            task = {
-                "type": "task_update",
-                "id": task_id,
-                "title": title,
-                "status": "in_progress",
-            }
-        elif task_id in self.tasks:
-            task = {
-                **self.tasks[task_id],
-                "status": "error" if data.get("is_error") else "complete",
-            }
-        else:
+        task = self._task_update(data, chain.type == "tool_call")
+        if task is None:
             return
+        task_id = task["id"]
         # Keep an unconfirmed result pending until Slack acknowledges the update.
         self.tasks[task_id] = {**task, "status": "in_progress"}
         self.pending[task_id] = task
         if time.monotonic() < self.retry_at:
             return
-        raw = self.event.message_obj.raw_message
+        plan = {"type": "plan_update", "title": self.plan_title}
         if not self.fallback:
             try:
                 if self.ts is not None:
                     try:
                         await self._request(
                             "chat_appendStream",
-                            channel=raw["channel"],
+                            channel=self.target.channel,
                             ts=self.ts,
-                            chunks=list(self.pending.values()),
+                            chunks=[
+                                *self.pending.values(),
+                                *([plan] if self.started is not None else []),
+                            ],
                         )
                     except SlackApiError as exc:
                         if (
@@ -169,18 +245,18 @@ class SlackTaskCards:
                         # the full state; uncertain writes must never reach here.
                         self.ts = None
                 if self.ts is None:
-                    team = raw.get("user_team") or raw.get("team")
+                    team = self.target.team
                     if not team:
                         team = (await self._request("auth_test"))["team_id"]
                     response = await self._request(
                         "chat_startStream",
-                        channel=raw["channel"],
-                        thread_ts=raw["thread_ts"],
+                        channel=self.target.channel,
+                        thread_ts=self.target.thread,
                         recipient_user_id=self.event.get_sender_id(),
                         recipient_team_id=team,
                         task_display_mode="plan",
                         chunks=[
-                            {"type": "plan_update", "title": "AstrBot 工具进度"},
+                            plan,
                             *{**self.tasks, **self.pending}.values(),
                         ],
                     )
@@ -221,11 +297,11 @@ class SlackTaskCards:
             try:
                 response = await self._request(
                     "chat_update" if self.fallback_ts else "chat_postMessage",
-                    channel=raw["channel"],
+                    channel=self.target.channel,
                     **(
                         {"ts": self.fallback_ts}
                         if self.fallback_ts
-                        else {"thread_ts": raw["thread_ts"]}
+                        else {"thread_ts": self.target.thread}
                     ),
                     text=self._fallback_text(),
                     parse="full",
@@ -260,7 +336,7 @@ class SlackTaskCards:
             try:
                 await self._request(
                     "chat_update",
-                    channel=self.event.message_obj.raw_message["channel"],
+                    channel=self.target.channel,
                     ts=self.fallback_ts,
                     text=self._fallback_text(closing=True),
                     parse="full",
@@ -269,9 +345,11 @@ class SlackTaskCards:
                 logger.warning(
                     "Slack text progress cleanup failed; no retry scheduled."
                 )
-        if not self.ts:
+        if not self.ts or self.ts in self.event.get_extra(
+            "better_slack_closed_streams", ()
+        ):
             return
-        channel = self.event.message_obj.raw_message["channel"]
+        channel = self.target.channel
         try:
             tasks = dict(self.tasks)
             if not self.disabled and not self.fallback:
@@ -290,6 +368,8 @@ class SlackTaskCards:
                 if task["status"] == "in_progress"
                 or (key in self.pending and not self.disabled and not self.fallback)
             ]
+            if pending and self.started is not None:
+                pending.append({"type": "plan_update", "title": self.plan_title})
             # stopStream has its own rate limit and can seal the final snapshot
             # even while appendStream is cooling down. Never replay these chunks.
             await self._request(
@@ -297,6 +377,9 @@ class SlackTaskCards:
                 channel=channel,
                 ts=self.ts,
                 **({"chunks": pending} if pending else {}),
+                **stream_close_options(
+                    self.event.web_client, channel, self.target.thread
+                ),
             )
         except Exception:  # noqa: BLE001
             logger.warning("Slack task-card cleanup failed; no retry scheduled.")

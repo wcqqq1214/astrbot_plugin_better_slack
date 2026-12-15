@@ -185,7 +185,9 @@ async def test_internal_agent_sub_stage_closes_present_turn_on_failure(monkeypat
 
     from astrbot.core.agent.events import TextDelta, TurnResult
     from astrbot.core.agent.runtime import AgentInput, AgentPermissions, AgentSession
+    from astrbot_plugin_better_slack.src.config_state import update_settings
 
+    update_settings({"agent_status": True})
     config = deepcopy(DEFAULT_CONFIG)
     config["provider_settings"]["streaming_response"] = True
     plugin_ctx = MagicMock()
@@ -193,6 +195,7 @@ async def test_internal_agent_sub_stage_closes_present_turn_on_failure(monkeypat
     plugin_ctx.get_locale = AsyncMock(return_value="zh-CN")
 
     client = AsyncWebClient(token="xoxb-test")
+    client.api_call = AsyncMock(return_value={"ok": True})
     message = AstrBotMessage()
     message.type = MessageType.GROUP_MESSAGE
     message.group_id = "C123"
@@ -260,6 +263,9 @@ async def test_internal_agent_sub_stage_closes_present_turn_on_failure(monkeypat
         await asyncio.wait_for(step_closed.wait(), timeout=2)
         assert event._better_slack_chains is None
         assert event._agent_turn is None
+        assert [
+            call.kwargs["json"]["status"] for call in client.api_call.await_args_list
+        ] == ["processing", "active"]
     finally:
         await session.close()
 

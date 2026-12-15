@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import OrderedDict
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing, nullcontext
 from contextvars import ContextVar
 from functools import wraps
@@ -36,8 +36,11 @@ from slack_sdk.web.async_client import AsyncWebClient
 from starlette.responses import Response
 
 from .config_state import SETTINGS
+from .slack_activity import reaction_message, stop_session
+from .slack_data import SlackDataMessage, include_tables
 from .slack_markdown import split_slack_markdown
 from .slack_stream import SlackMessageStream, slack_api_request
+from .slack_threads import prepare_thread, reply_target, reply_visible, session_target
 from .tool_error_patch import record_direct_send_error
 
 _STATE_ATTR = "_better_slack_slack_patch_state"
@@ -76,15 +79,11 @@ def _ensure_adapter_dedup_attrs(adapter: SlackAdapter) -> None:
         adapter._seen_event_ids = OrderedDict()
 
 
-def _compute_native_task_cards(
-    message_obj: Any, web_client: Any, requested: bool
-) -> bool:
-    raw = getattr(message_obj, "raw_message", None)
+def _compute_native_task_cards(event: SlackMessageEvent, requested: bool) -> bool:
     return bool(
-        requested
-        and isinstance(raw, dict)
-        and raw.get("thread_ts")
-        and callable(getattr(web_client, "chat_startStream", None))
+        SETTINGS.enable_progressive_streaming
+        and requested
+        and reply_target(event).thread
     )
 
 
@@ -188,6 +187,26 @@ async def _send_message_enhanced(
     if thread_ts:
         destination["thread_ts"] = thread_ts
 
+    if isinstance(message, SlackDataMessage):
+        body = {"text": message.get_plain_text(), "mrkdwn": False}
+        try:
+            await slack_api_request(
+                web_client,
+                "chat_postMessage",
+                **destination,
+                **body,
+                blocks=[message.block],
+            )
+        except SlackApiError as exc:
+            if exc.response.get("error") not in _BLOCK_FORMAT_ERRORS | {
+                "feature_not_enabled"
+            }:
+                raise
+            await slack_api_request(
+                web_client, "chat_postMessage", **destination, **body
+            )
+        return
+
     if all(isinstance(segment, (Plain, Reply, At)) for segment in message.chain):
         content = "".join(
             segment.text if isinstance(segment, Plain) else f"<@{segment.qq}>"
@@ -198,6 +217,11 @@ async def _send_message_enhanced(
             return
         for part in split_slack_markdown(content):
             if not part.strip():
+                continue
+            if not SETTINGS.enable_progressive_streaming:
+                await slack_api_request(
+                    web_client, "chat_postMessage", **destination, text=part
+                )
                 continue
             try:
                 await slack_api_request(
@@ -290,7 +314,7 @@ async def _send_message_enhanced(
                 for block in blocks
                 if block["type"] == "section"
             )
-            if 0 < markdown_length <= 12_000:
+            if SETTINGS.enable_progressive_streaming and 0 < markdown_length <= 12_000:
                 markdown_blocks = [
                     {"type": "markdown", "text": block["text"]["text"]}
                     if block["type"] == "section"
@@ -429,22 +453,18 @@ def rebind_running_adapters(context: Any, *, active: bool) -> None:
                 )
 
 
-def install() -> callable:
+def install(current_context: Callable[[], Any]) -> Callable[[], None]:
     """Install runtime patches on SlackMessageEvent, SlackAdapter, and SlackWebhookClient."""
     state = getattr(SlackMessageEvent, _STATE_ATTR, None)
     first_install = state is None
-    if first_install:
+    if state is None:
         state = {"active": False, "generation": None}
 
     def event_init(original, self, *args, native_task_cards: bool = False, **kwargs):
         original(self, *args, **kwargs)
         ensure_event_attrs(self)
         requested = bool(SETTINGS.native_task_cards or native_task_cards)
-        self.native_task_cards = (
-            _compute_native_task_cards(self.message_obj, self.web_client, requested)
-            if SETTINGS.enable_progressive_streaming
-            else False
-        )
+        self.native_task_cards = _compute_native_task_cards(self, requested)
 
     def bind_agent_turn(self, turn: Any | None) -> None:
         ensure_event_attrs(self)
@@ -474,8 +494,14 @@ def install() -> callable:
 
     async def event_send(original, self, message: MessageChain) -> None:
         try:
-            if not SETTINGS.enable_progressive_streaming:
-                return await original(self, message)
+            if (
+                not SETTINGS.enable_progressive_streaming
+                and not isinstance(message, SlackDataMessage)
+                and not (SETTINGS.route_threads and reply_target(self).thread)
+            ):
+                await original(self, message)
+                reply_visible(self)
+                return
             await deliver_to_event(self, message)
             await AstrMessageEvent.send(self, message)
         except Exception as exc:
@@ -514,17 +540,15 @@ def install() -> callable:
                 for segment in (result.chain if result else [])
                 if isinstance(segment, Plain)
             }
-            raw = getattr(self.message_obj, "raw_message", None)
-            raw = raw if isinstance(raw, dict) else {}
-            await self._send_message(
+            target = reply_target(self)
+            await _send_message_enhanced(
                 message,
                 self.web_client,
-                channel_id=raw.get("channel")
-                or self.get_group_id()
-                or self.get_sender_id(),
+                channel_id=target.channel,
                 plain_texts=plain_texts,
-                thread_ts=raw.get("thread_ts"),
+                thread_ts=target.thread,
             )
+            reply_visible(self)
 
     async def event_send_streaming(
         original,
@@ -556,7 +580,7 @@ def install() -> callable:
             and len(chain) == 1
             and isinstance(getattr(chain[0], "data", None), dict)
             and getattr(chain[0], "type", None) == "json"
-            and set(chain[0].data.keys()) <= {"id", "name", "is_error"}
+            and set(chain[0].data.keys()) <= {"id", "name", "is_error", "at"}
         ):
             return ""
         return original(self, chain)
@@ -579,13 +603,13 @@ def install() -> callable:
     async def adapter_send_by_session(original, self, session, message_chain):
         event = current_message_event.get()
         if (
-            SETTINGS.enable_progressive_streaming
-            and isinstance(event, SlackMessageEvent)
+            isinstance(event, SlackMessageEvent)
+            and (SETTINGS.enable_progressive_streaming or SETTINGS.route_threads)
             and event._execution_active
             and event.unified_msg_origin == str(session)
             and isinstance(event.message_obj.raw_message, dict)
             and (
-                event.message_obj.raw_message.get("thread_ts")
+                reply_target(event).thread
                 or getattr(event, "_stream", None) is not None
                 or getattr(event, "_agent_turn", None) is not None
             )
@@ -594,9 +618,17 @@ def install() -> callable:
             await deliver_to_event(event, message_chain)
             event._has_send_oper = True
             return await Platform.send_by_session(self, session, message_chain)
+        if target := session_target(session.session_id):
+            channel, thread = target
+            await _send_message_enhanced(
+                message_chain, self.web_client, channel, thread_ts=thread
+            )
+            return await Platform.send_by_session(self, session, message_chain)
         return await original(self, session, message_chain)
 
     def adapter_create_event(original, self, message):
+        if SETTINGS.native_data_blocks and isinstance(message.raw_message, dict):
+            include_tables(message)
         event = original(self, message)
         ensure_event_attrs(event)
         requested = bool(
@@ -606,40 +638,53 @@ def install() -> callable:
                 and self.config.get("slack_native_task_cards", False)
             )
         )
-        event.native_task_cards = (
-            _compute_native_task_cards(message, event.web_client, requested)
-            if SETTINGS.enable_progressive_streaming
-            else False
-        )
+        event.native_task_cards = _compute_native_task_cards(event, requested)
+        if (
+            SETTINGS.thread_sessions
+            or SETTINGS.thread_followups
+            or SETTINGS.reaction_triggers
+        ):
+            prepare_thread(event, self, current_context())
         return event
 
     async def adapter_handle_socket_event(original, self, req):
-        if not SETTINGS.enable_event_dedup:
-            return await original(self, req)
-        if req.type == "events_api":
+        if req.type == "events_api" and (
+            SETTINGS.enable_event_dedup
+            or SETTINGS.agent_status
+            or SETTINGS.reaction_triggers
+        ):
             await self._handle_webhook_event(req.payload)
             return None
         return await original(self, req)
 
     async def adapter_handle_webhook_event(original, self, event_data: dict):
-        if not SETTINGS.enable_event_dedup:
+        event = event_data.get("event", {})
+        kind = event.get("type")
+        if kind == "agent_session_stopped" and SETTINGS.agent_status:
+            stop_session(self.web_client, event)
+            return None
+        reaction = kind == "reaction_added" and bool(SETTINGS.reaction_triggers)
+        if not reaction and (
+            not SETTINGS.enable_event_dedup or kind not in {"message", "app_mention"}
+        ):
             return await original(self, event_data)
         _ensure_adapter_dedup_attrs(self)
-        if event_data.get("type") == "block_actions":
-            return await original(self, event_data)
-        event = event_data.get("event", {})
         if event.get("subtype") in {
             "bot_message",
             "message_changed",
             "message_deleted",
         } or event.get("bot_id"):
             return None
-        if event.get("type") not in {"message", "app_mention"}:
-            return await original(self, event_data)
 
-        event_id = event_data.get("event_id")
+        event_id = event_data.get("event_id") if SETTINGS.enable_event_dedup else None
         if not isinstance(event_id, str):
             event_id = None
+        elif kind == "app_mention" or (
+            kind == "message" and f"<@{self.bot_self_id}>" in event.get("text", "")
+        ):
+            # Subscribing to both message.channels and app_mention can produce
+            # two different event IDs for the same mention.
+            event_id = f"mention:{event['channel']}:{event['ts']}"
         now = time.monotonic()
         while self._seen_event_ids:
             _, seen_at = next(iter(self._seen_event_ids.items()))
@@ -656,7 +701,11 @@ def install() -> callable:
                 return None
             self._pending_event_ids.add(event_id)
         try:
-            abm = await self.convert_message(event)
+            abm = (
+                await reaction_message(self, event)
+                if reaction
+                else await self.convert_message(event)
+            )
             if abm:
                 await self.handle_msg(abm)
                 if event_id:
@@ -759,22 +808,22 @@ def install() -> callable:
                 SlackMessageEvent.iter_agent_output = iter_agent_output
             original_send = SlackMessageEvent._send_message
 
-            @staticmethod
             @wraps(original_send)
             async def send_message(*args, **kwargs):
                 if state["active"] and state["settings"].enable_progressive_streaming:
                     return await state["send_message"](*args, **kwargs)
                 return await original_send(*args, **kwargs)
 
+            dispatcher = staticmethod(send_message)
             installed.append(
                 (
                     SlackMessageEvent,
                     "_send_message",
                     SlackMessageEvent.__dict__["_send_message"],
-                    send_message,
+                    dispatcher,
                 )
             )
-            SlackMessageEvent._send_message = send_message
+            SlackMessageEvent._send_message = dispatcher
             setattr(SlackMessageEvent, _STATE_ATTR, state)
         except Exception:
             for target, attr, raw, dispatch in reversed(installed):

@@ -22,12 +22,7 @@ dev = [
 "tests/*.py" = ["E402"]
 
 [tool.mypy]
-files = [
-    "src/slack_markdown.py",
-    "src/slack_stream.py",
-    "src/slack_task_cards.py",
-    "src/runtime.py",
-]
+files = ["main.py", "src"]
 follow_imports = "skip"
 check_untyped_defs = true
 

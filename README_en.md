@@ -1,7 +1,7 @@
 <h1 align="center">Better Slack</h1>
 
 <p align="center">
-  Native Markdown rendering, fence-safe splitting, progressive streaming, optional task progress cards, and event deduplication for Slack in AstrBot—no core fork required.
+  Give each Slack thread its own AstrBot conversation, stream replies, track tool progress and share native tables and charts.
 </p>
 
 <p align="center">
@@ -75,6 +75,39 @@ Task progress cards are off by default and appear inside threaded streaming repl
 
 </details>
 
+## Working in threads
+
+The defaults preserve existing reply behavior. To give each channel question its own conversation, set `reply_mode` to `channel`, enable `thread_sessions` and `thread_followups`, then reload the plugin.
+
+1. Mention the bot in a channel and ask it to explain a log. It starts a thread under your question.
+2. Reply with “Show me the fix” in that thread. Follow-ups wake the bot in threads it started or successfully replied to. A message addressed to someone else does not trigger an automatic follow-up. Each Slack client remembers up to 2,048 recently active threads in memory.
+3. Enable `thread_commands` to use `!stats`, `!stop`, `!reset` and `!new` in isolated threads. They show usage, stop the session's work, clear context and start a new conversation respectively. `!model 2` maps to AstrBot's `provider 2`. Built-in permissions still apply. Resetting or replacing a shared group conversation requires an administrator.
+4. Enable `agent_status` and subscribe to [`agent_session_stopped`](https://docs.slack.dev/reference/events/agent_session_stopped/) to use Slack's Stop button. Only the initiating user's running turn in that thread receives the stop request. Without the subscription, Slack displays a loading indicator.
+
+### Session scope and history
+
+- Thread isolation changes AstrBot session IDs. Examples are `C123~1712345678.123456` for a channel, `U123_C123~1712345678.123456` for a per-user channel session and `U123_D123~1712345678.123456` for a DM. Initial questions, follow-ups and delayed messages sent by session ID resolve to the same thread. Existing conversations are retained.
+- If the parent has session overrides or the new ID would select a different profile, the plugin keeps the original session and skips isolation, history and command aliases. To isolate a channel with a custom profile, route both `work:GroupMessage:C123` and `work:GroupMessage:C123~*` to it. Allowlist the channel ID or add individual thread origins if using exact session allowlists. Update scheduled jobs targeting thread IDs before uninstalling.
+- A positive `thread_history_limit` requests one page of [`conversations.replies`](https://docs.slack.dev/reference/methods/conversations.replies/) when entering an existing thread with no AstrBot context. Only earlier messages are quoted, with up to 1,000 characters each. This sends author IDs and text, potentially including other participants' messages, to the model as quoted user content. Missing access leaves the current request intact.
+
+### Reaction tasks and data
+
+Add one rule per entry to `reaction_triggers`, such as `memo=Turn this reply into three action items`. When a person adds 📝 to the bot's text reply, the task and quoted reply enter the original thread as a request from that person. Bot reactions are ignored. Normal allowlists, permissions and provider wake prefixes still apply.
+
+Enable `native_data_blocks` to read pasted Slack tables as tab-separated rows. Ask a tool-capable model to “Plot this week's daily requests as a bar chart.” The `slack_send_data` tool can send a [sortable table](https://docs.slack.dev/reference/block-kit/blocks/data-table-block/) or a [bar, line, area or pie chart](https://docs.slack.dev/reference/block-kit/blocks/data-visualization-block/) to the current conversation. Explicit block rejections fall back to text. Regular Markdown stays intact.
+
+### Slack App configuration for optional features
+
+| Feature | Bot token scopes | Bot events |
+| --- | --- | --- |
+| Channel follow-ups | `channels:history` or `groups:history` | [`message.channels`](https://docs.slack.dev/reference/events/message.channels/) or [`message.groups`](https://docs.slack.dev/reference/events/message.groups/) |
+| Thread history | `channels:history`, `groups:history`, `im:history` or `mpim:history` for the target conversation | No additional events |
+| 👀 and ❌ feedback | [`reactions:write`](https://docs.slack.dev/reference/methods/reactions.add/) | No additional events |
+| Reaction tasks | [`reactions:read`](https://docs.slack.dev/reference/methods/reactions.get/) and `users:read` | [`reaction_added`](https://docs.slack.dev/reference/events/reaction_added/) |
+| Native status and Stop | [`chat:write`](https://docs.slack.dev/reference/methods/agents.sessions.setStatus/) | `agent_session_stopped` |
+
+Grant only the scopes you use and reinstall the Slack App after adding scopes. Subscribing solely to `app_mention` misses ordinary channel follow-ups.
+
 ## Native Markdown and smart splitting
 
 - **Faithful formatting**: Sends responses with native Slack Markdown formatting, preserving nested bullet and numbered lists, blockquotes, inline code, links, and user mentions.
@@ -88,7 +121,7 @@ Task progress cards are off by default and appear inside threaded streaming repl
 
 ## Task progress cards
 
-- **Live tool status**: Displays per-tool progress (`in_progress`, `complete`, or failed) inside threaded replies without cluttering conversation trace summaries.
+- Cards show tool names, settled and total counts, and elapsed time. Consecutive calls to the same tool share a row with a count and cumulative duration. A failure stays visible when the next call starts. Arguments and results stay out of progress cards.
 - **Answer delivery always comes first**:
   - Each progress API call has an isolated 3-second timeout with retries disabled; rate limits or transient timeouts are coalesced or skipped and never block tools or suppress final answers;
   - Expired streams renew automatically once; cancelled or interrupted runs seal unfinished items clearly (`（状态未确认）`);
@@ -109,6 +142,15 @@ Task progress cards are off by default and appear inside threaded streaming repl
 | `native_task_cards` | `false` | Show live task progress cards in threaded replies (with automatic text fallback). |
 | `enable_event_dedup` | `true` | Deduplicate Slack events across Webhook and Socket Mode deliveries. |
 | `enable_structured_tool_errors` | `true` | Report direct-send and built-in computer/message tool failures as structured errors. |
+| `reply_mode` | `follow` | Follow existing threads, start threads in channels with `channel`, or include DMs with `always`. |
+| `thread_sessions` | `false` | Isolate conversations and tasks per thread, preserving per-user isolation. |
+| `thread_followups` | `false` | Wake on replies in participating channel threads without another mention. |
+| `thread_commands` | `false` | Map `!` aliases to built-in commands in isolated threads. |
+| `thread_history_limit` | `0` | Quote 0–20 prior messages for isolated threads. Zero disables lookup. |
+| `ack_reaction` | `false` | Add 👀 while working, remove it at first reply or completion, and add ❌ on failure. |
+| `agent_status` | `false` | Use Slack's native thread processing status and Stop event. |
+| `reaction_triggers` | `[]` | Map emoji names to prompts, one entry per rule. |
+| `native_data_blocks` | `false` | Read Slack tables and offer a data tool scoped to the current conversation. |
 
 > Reload the plugin after updating any setting.
 

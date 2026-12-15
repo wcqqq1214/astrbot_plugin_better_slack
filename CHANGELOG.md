@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+
+### 新增
+
+- 可选自动开线程、独立线程会话、免 @ 追问、内置命令别名和首次进入时的历史引用。
+- 支持 👀 和 ❌ 反馈、Slack 原生处理状态与停止按钮，以及配置表情触发的任务。
+- 支持读取 Slack 表格，并由当前 Slack 对话专用的工具发送可排序表格和四类图表。
+- 任务卡片展示工具名称、进度与耗时，合并连续重复调用。频道消息和提及事件可按同一条原消息去重。
+
+### Added
+
+- Optional automatic threads, isolated conversations, follow-ups without a mention, command aliases and first-entry history.
+- Reaction feedback, native processing status and Stop, and configurable reaction tasks.
+- Slack table input and a request-scoped tool for sortable tables and four chart types.
+- Progress counts, timing and grouped tool calls on task cards. Deduplication across message and mention events for the same post.
+
 ## [v1.0.0] - 2026-12-15
 
 ### 新增

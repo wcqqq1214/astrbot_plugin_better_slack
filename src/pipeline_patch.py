@@ -9,7 +9,13 @@ from functools import wraps
 from typing import Any
 
 import astrbot.core.agent_output as agent_output_mod
-from astrbot.core.agent.events import ToolFinished, ToolRejected, ToolStarted
+from astrbot.core.agent.events import (
+    ToolFinished,
+    ToolRejected,
+    ToolStarted,
+    TurnFinished,
+    TurnStarted,
+)
 from astrbot.core.agent.runtime import TurnStatus
 from astrbot.core.message.components import Json
 from astrbot.core.message.message_event_result import MessageChain
@@ -19,6 +25,7 @@ from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
 from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
 
 from .config_state import SETTINGS
+from .slack_activity import SlackActivity
 from .slack_patch import ensure_event_attrs
 
 _STATE_ATTR = "_better_slack_pipeline_patch_state"
@@ -33,10 +40,12 @@ class _TurnEventProxy:
         event: SlackMessageEvent,
         *,
         on_tool_event: Any = None,
+        feedback: bool = False,
     ) -> None:
         self._turn = turn
         self._event = event
         self._on_tool_event = on_tool_event
+        self._feedback = feedback
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._turn, name)
@@ -44,33 +53,43 @@ class _TurnEventProxy:
     async def events(self) -> AsyncGenerator[Any, None]:
         async with aclosing(self._event.iter_agent_output(self._turn)) as outputs:
             async for output in outputs:
+                if self._feedback:
+                    if isinstance(output.payload, TurnStarted):
+                        self._event._better_slack_activity = SlackActivity(self._turn)
+                    elif isinstance(output.payload, TurnFinished) and (
+                        activity := getattr(self._event, "_better_slack_activity", None)
+                    ):
+                        activity.status = output.payload.result.status
                 if self._on_tool_event is not None:
-                    await self._on_tool_event(output.payload)
+                    await self._on_tool_event(output)
                 yield output
 
 
 async def _slack_present_turn(
     original_present_turn: Any,
     turn: Any,
+    progressive: bool,
     **options: Any,
 ) -> AsyncGenerator[MessageChain, None]:
     event = turn.input.event
     ensure_event_attrs(event)
-    event.bind_agent_turn(turn)
+    if progressive:
+        event.bind_agent_turn(turn)
+    feedback = options.get("emit_output", True) and (
+        SETTINGS.ack_reaction or SETTINGS.agent_status
+    )
     native_cards = (
-        options.get("emit_output", True)
+        progressive
+        and options.get("emit_output", True)
         and options.get("show_tool_use", True)
         and event.native_task_cards
         and event.get_extra("action_type") != "live"
     )
     if not native_cards:
-        proxy = _TurnEventProxy(turn, event)
-        try:
-            async with aclosing(original_present_turn(proxy, **options)) as outputs:
-                async for chain in outputs:
-                    yield chain
-        finally:
-            event.bind_agent_turn(None)
+        proxy = _TurnEventProxy(turn, event, feedback=feedback)
+        async with aclosing(original_present_turn(proxy, **options)) as outputs:
+            async for chain in outputs:
+                yield chain
         return
 
     out_q: asyncio.Queue[Any] = asyncio.Queue()
@@ -80,45 +99,30 @@ async def _slack_present_turn(
         out_q.put_nowait(chain)
         await out_q.join()
 
-    async def on_tool_event(payload: Any) -> None:
-        if isinstance(payload, ToolStarted):
+    async def on_tool_event(output: Any) -> None:
+        payload = output.payload
+        if not isinstance(payload, (ToolStarted, ToolFinished, ToolRejected)):
+            return
+        rejected = isinstance(payload, ToolRejected)
+        task_id = payload.call_id if rejected else payload.execution_id
+        detail = {"id": task_id, "at": output.created_at.timestamp()}
+        if isinstance(payload, (ToolStarted, ToolRejected)):
             await emit_sync(
                 MessageChain(
                     type="tool_call",
-                    chain=[
-                        Json(data={"id": payload.execution_id, "name": payload.name})
-                    ],
+                    chain=[Json(data={**detail, "name": payload.name})],
                 )
             )
-        elif isinstance(payload, (ToolFinished, ToolRejected)):
-            task_id = (
-                payload.execution_id
-                if isinstance(payload, ToolFinished)
-                else payload.call_id
-            )
-            if isinstance(payload, ToolRejected):
-                await emit_sync(
-                    MessageChain(
-                        type="tool_call",
-                        chain=[Json(data={"id": task_id, "name": payload.name})],
-                    )
-                )
+        if isinstance(payload, (ToolFinished, ToolRejected)):
+            failed = rejected or payload.status != TurnStatus.COMPLETED
             await emit_sync(
                 MessageChain(
                     type="tool_call_result",
-                    chain=[
-                        Json(
-                            data={
-                                "id": task_id,
-                                "is_error": isinstance(payload, ToolRejected)
-                                or payload.status != TurnStatus.COMPLETED,
-                            }
-                        )
-                    ],
+                    chain=[Json(data={**detail, "is_error": failed})],
                 )
             )
 
-    proxy = _TurnEventProxy(turn, event, on_tool_event=on_tool_event)
+    proxy = _TurnEventProxy(turn, event, on_tool_event=on_tool_event, feedback=feedback)
 
     async def produce() -> None:
         try:
@@ -144,20 +148,39 @@ async def _slack_present_turn(
     finally:
         producer.cancel()
         await asyncio.gather(producer, return_exceptions=True)
-        event.bind_agent_turn(None)
 
 
-async def _present_turn(original, turn, **options):
+def _present_turn(original, turn, **options):
+    progressive = (
+        SETTINGS.enable_progressive_streaming
+        and options["streaming"]
+        and not options.get("stream_to_general")
+    )
+    if not progressive and not (SETTINGS.ack_reaction or SETTINGS.agent_status):
+        return original(turn, **options)
     event = turn.input.event
-    gen = _slack_present_turn(original, turn, **options)
+
+    async def present():
+        try:
+            async with aclosing(
+                _slack_present_turn(original, turn, progressive, **options)
+            ) as chains:
+                async for chain in chains:
+                    if not event.get_extra("better_slack_stopped"):
+                        yield chain
+        finally:
+            event.bind_agent_turn(None)
+            if event._better_slack_chains is gen:
+                event._better_slack_chains = None
+            if activity := getattr(event, "_better_slack_activity", None):
+                event._better_slack_activity = None
+                await activity.close()
+
+    # The pipeline must be able to close the generator that owns feedback
+    # cleanup while the consumer is suspended at a yield.
+    gen = present()
     event._better_slack_chains = gen
-    try:
-        async with aclosing(gen):
-            async for chain in gen:
-                yield chain
-    finally:
-        if event._better_slack_chains is gen:
-            event._better_slack_chains = None
+    return gen
 
 
 async def _process(stages, event):
@@ -174,22 +197,18 @@ async def _process(stages, event):
 
 
 def install() -> Callable[[], None]:
-    """Route only Slack streaming turns through the presentation hooks."""
+    """Route only Slack streaming or feedback turns through presentation hooks."""
     stage = internal_mod.InternalAgentSubStage
     state = getattr(stage, _STATE_ATTR, None)
-    if state is None:
-        state = {}
+    # A retired streaming-only dispatcher leaves an empty state after unload.
+    # Keep the dispatchers independent of the options added by each generation.
+    if not state:
+        state = {"active": False}
 
         def wrap_present(original):
             @wraps(original)
             def dispatch(turn, **options):
-                if (
-                    state
-                    and state["settings"].enable_progressive_streaming
-                    and isinstance(turn.input.event, SlackMessageEvent)
-                    and options["streaming"]
-                    and not options.get("stream_to_general")
-                ):
+                if state["active"] and isinstance(turn.input.event, SlackMessageEvent):
                     return state["present"](original, turn, **options)
                 return original(turn, **options)
 
@@ -201,9 +220,9 @@ def install() -> Callable[[], None]:
         def process(self, event, *args, **kwargs):
             stages = original_process(self, event, *args, **kwargs)
             if (
-                state
-                and state["settings"].enable_progressive_streaming
+                state["active"]
                 and isinstance(event, SlackMessageEvent)
+                and state["settings"].present_turns
             ):
                 return state["process"](stages, event)
             return stages
@@ -215,14 +234,15 @@ def install() -> Callable[[], None]:
 
     generation = object()
     state.update(
-        generation=generation,
+        active=True,
         settings=SETTINGS,
+        generation=generation,
         present=_present_turn,
         process=_process,
     )
 
     def remove() -> None:
         if state.get("generation") is generation:
-            state.clear()
+            state["active"] = False
 
     return remove

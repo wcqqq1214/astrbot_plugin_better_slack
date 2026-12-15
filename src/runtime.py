@@ -23,7 +23,7 @@ def configure(context: Any, config: Any) -> None:
         _UNINSTALLERS.extend(
             [
                 tool_error_patch.install(),
-                slack_patch.install(),
+                slack_patch.install(lambda: _CONTEXT),
                 pipeline_patch.install(),
             ]
         )
@@ -35,13 +35,12 @@ async def initialize(context: Any) -> None:
     global _CONTEXT
     _CONTEXT = context
     slack_patch.rebind_running_adapters(context, active=True)
-    logger.info(
-        "Better Slack runtime hooks ready: progressive streaming, task cards, event dedup, tool errors."
-    )
+    logger.info("Better Slack is active on Slack adapters.")
 
 
 def terminate() -> None:
     """Deactivate all runtime hooks and restore running Slack adapters."""
+    global _CONTEXT
     while _UNINSTALLERS:
         remove = _UNINSTALLERS.pop()
         try:
@@ -53,3 +52,4 @@ def terminate() -> None:
             slack_patch.rebind_running_adapters(_CONTEXT, active=False)
         except Exception:  # noqa: BLE001
             logger.warning("Failed to restore Slack adapters.", exc_info=True)
+    _CONTEXT = None

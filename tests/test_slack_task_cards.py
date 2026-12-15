@@ -446,3 +446,37 @@ async def test_cancelled_task_card_and_opt_in_thread_gate(thread_event):
     assert (
         adapter.create_event(thread_event.event.message_obj).native_task_cards is False
     )
+
+
+@pytest.mark.asyncio
+async def test_consecutive_tool_calls_share_a_row_and_retain_failures(thread_event):
+    async def chunks():
+        for i in range(3):
+            yield MessageChain(
+                [
+                    Json(
+                        data={
+                            "id": str(i),
+                            "name": "astrbot_file_read_tool",
+                            "at": i * 2,
+                        }
+                    )
+                ],
+                type="tool_call",
+            )
+            yield MessageChain(
+                [Json(data={"id": str(i), "is_error": i == 1, "at": i * 2 + 1})],
+                type="tool_call_result",
+            )
+
+    await thread_event.event.send_streaming(chunks())
+    updates = [
+        chunk
+        for call in thread_event.api.await_args_list
+        for chunk in call.kwargs["json"].get("chunks", [])
+    ]
+    rows = {c["id"]: c for c in updates if c["type"] == "task_update"}
+    assert len(rows) == 2 and rows["0"]["status"] == "error"
+    assert rows["0"]["title"] == "读取文件 ×2 · 2.0s"
+    assert rows["2"]["status"] == "complete"
+    assert updates[-1]["title"] == "AstrBot 工具进度 · 3/3 · 5.0s · 1 项失败"
