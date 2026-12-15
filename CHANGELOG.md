@@ -2,19 +2,43 @@
 
 ## [Unreleased]
 
+## [v1.1.0] - 2026-12-15
+
+### 升级说明
+
+- 新安装默认在频道开线程（`reply_mode=channel`），私信直接回复。任务卡片、表格与图表、独立线程快捷命令默认开启。线程隔离、免 @ 追问和历史补全仍需主动开启。
+- 已保存的值保持不变。使用 1.0.0 默认配置的用户需手动开启 `native_task_cards`。希望继续在频道顶层回复时，将 `reply_mode` 设为 `follow`。
+- 在插件卡片的「配置」中调整开关。任务卡片还需要在 Slack 使用的 AstrBot 配置文件中开启「流式输出」和「输出工具调用信息」。
+
+### Upgrade notes
+
+- Fresh installs start threads in channels (`reply_mode=channel`) and reply directly in DMs. Task cards, data blocks and isolated thread commands default to on. Thread isolation, follow-ups without mentions and history remain opt-in.
+- Existing values are preserved. Users with 1.0.0 defaults can enable `native_task_cards` manually. Choose `reply_mode=follow` to keep top-level channel replies.
+- Use Configure on the plugin card. For task cards, also enable Streaming Output and Show Tool Call Information in the AstrBot profile used by Slack.
+
 ### 新增
 
-- 可选自动开线程、独立线程会话、免 @ 追问、内置命令别名和首次进入时的历史引用。
+- 支持自动开线程、独立线程会话、免 @ 追问、内置命令别名和首次进入时的历史引用。
+- 安装包附带默认和个人 Agent 两套 JSON 配置、对应的 Socket Mode Manifest 和中英文设置指南。
 - 支持 👀 和 ❌ 反馈、Slack 原生处理状态与停止按钮，以及配置表情触发的任务。
 - 支持读取 Slack 表格，并由当前 Slack 对话专用的工具发送可排序表格和四类图表。
 - 任务卡片展示工具名称、进度与耗时，合并连续重复调用。频道消息和提及事件可按同一条原消息去重。
 
 ### Added
 
-- Optional automatic threads, isolated conversations, follow-ups without a mention, command aliases and first-entry history.
+- Automatic threads, isolated conversations, follow-ups without a mention, command aliases and first-entry history.
+- Default and personal agent JSON settings, matching Socket Mode manifests and bilingual setup guides in the release ZIP.
 - Reaction feedback, native processing status and Stop, and configurable reaction tasks.
 - Slack table input and a request-scoped tool for sortable tables and four chart types.
 - Progress counts, timing and grouped tool calls on task cards. Deduplication across message and mention events for the same post.
+
+### 内部调整
+
+- 将流式输出和工具错误处理限定在 Slack 消息上，保留 AstrBot 的会话、追踪、历史和其他平台的发送逻辑。
+
+### Changed
+
+- Scoped stream handling and tool errors to Slack events. AstrBot continues to own sessions, tracing, history and delivery on other platforms.
 
 ### 修复
 
