@@ -2,7 +2,7 @@
 
 ## Project layout
 
-`main.py` registers `BetterSlackPlugin` and owns its lifecycle and LLM request hook. This hook copies the current Slack tool set before adding the optional data tool, and quotes one page of prior messages only on the first request in a thread without existing AstrBot context.
+AstrBot discovers `BetterSlackPlugin` through its `Star` base class and reads the plugin metadata from `metadata.yaml`. The plugin’s lifecycle and LLM request hook live in `main.py`. This hook copies the current Slack tool set before adding the optional data tool, and quotes one page of prior messages only on the first request in a thread without existing AstrBot context.
 
 - `src/runtime.py`: coordinates configuration updates, idempotent hook installation (`configure`), live adapter binding (`initialize`), and clean teardown (`terminate`).
 - `src/config_state.py`: stores live plugin toggles (`SETTINGS`) normalized from AstrBot configuration schemas.
@@ -67,4 +67,4 @@ PYTHONPATH=/path/to/AstrBot /path/to/AstrBot/.venv/bin/pytest tests/ -q
 ## CI and releases
 
 - **CI** (`.github/workflows/test.yml`): runs formatting, lint, `mypy`, and version-consistency checks on the plugin, plus `pytest` against AstrBot `master` (and weekly against the latest tagged AstrBot release).
-- **Releases** (`.github/workflows/release.yml`): triggered by pushing a `vX.Y.Z` tag. Validates tag vs `metadata.yaml`, checks all 10 version references with `.github/scripts/release_check.py versions`, extracts matching notes from `CHANGELOG.md`, and archives runtime files, guides, and examples per `.gitattributes`.
+- **Releases** (`.github/workflows/release.yml`): triggered by pushing a `vX.Y.Z` tag. Validates tag vs `metadata.yaml`, checks version references with `.github/scripts/release_check.py versions`, extracts matching notes from `CHANGELOG.md`, and archives runtime files, guides, and examples per `.gitattributes`.

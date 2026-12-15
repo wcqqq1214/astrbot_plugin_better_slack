@@ -8,7 +8,7 @@ import json
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.provider import ProviderRequest
-from astrbot.api.star import Context, Star, register
+from astrbot.api.star import Context, Star
 from astrbot.core.agent.message import TextPart
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
@@ -22,12 +22,6 @@ from .src.slack_threads import SlackFollowup, reply_target
 __all__ = ["BetterSlackPlugin"]
 
 
-@register(
-    "astrbot_plugin_better_slack",
-    "wcqqq1214",
-    "为 Slack 提供线程会话、流式回复、任务进度、表格与图表。",
-    "1.1.1",
-)
 class BetterSlackPlugin(Star):
     """Runtime-patching plugin enhancing AstrBot's Slack adapter."""
 
