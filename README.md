@@ -22,7 +22,7 @@
 
 <p align="center">
   <a href="#快速开始">快速开始</a> ·
-  <a href="#两套配置">两套配置</a> ·
+  <a href="#默认配置">默认配置</a> ·
   <a href="#连接-slack">连接 Slack</a> ·
   <a href="#与内置适配器对比">功能对比</a> ·
   <a href="#插件设置">插件设置</a> ·
@@ -43,27 +43,22 @@ Better Slack 增强 AstrBot 自带的 Slack 适配器，支持 **Socket Mode** �
 > [!IMPORTANT]
 > **从旧版升级** 时，AstrBot 保留已保存的值，只补缺失项。1.0.0 默认关闭的 `native_task_cards` 会保持关闭，新补的 `reply_mode` 为 `channel`。希望继续在频道顶层回复时，选 `follow`。如果已使用开发版，原有的 13 项设置都会保留。要完整采用新版默认值，请对照[默认配置](examples/default.json)调整。
 
-## 两套配置
+## 默认配置
 
-| 方案 | 适合的用法 | 插件配置 | Slack App Manifest |
-| --- | --- | --- | --- |
-| **A · 默认** | 共享频道。@ 机器人后在线程中回复，继续使用原有 AstrBot 会话。 | [default.json](examples/default.json) | [slack-default.yaml](examples/slack-default.yaml) |
-| **B · 个人 Agent** | 每个线程独立对话，可以直接追问、引用已有讨论、查看处理状态并停止任务。 | [agent.json](examples/agent.json) | [slack-agent.yaml](examples/slack-agent.yaml) |
+在频道中 @ 机器人，回复会出现在这条消息下，沿用原来的 AstrBot 会话。默认 [Slack App Manifest](examples/slack-default.yaml) 只订阅频道提及和私信。在线程中继续提问时，请再次 @ 机器人。
 
-**从 A 切到 B**，打开 `thread_sessions`、`thread_followups`、`ack_reaction`、`agent_status`，将 `thread_history_limit` 设为 `10`，并补齐下方的 Slack 权限和事件。两套方案均不预设表情任务。
+[default.json](examples/default.json) 列出了全部 13 项插件设置。新安装直接使用默认值。手动部署时，可将需要的字段合并到 `data/config/astrbot_plugin_better_slack_config.json` 后重载插件。令牌只填在 AstrBot 的 Slack 机器人设置中。
 
-B 会接收机器人所在频道的普通消息。首次加入已有讨论时，最多会将 10 条历史消息的作者 ID 和文字发给模型，可能包含其他人的发言。只想隔离上下文时，单独开启 `thread_sessions` 即可，历史条数保持 `0`。
-
-JSON 文件列出了全部 13 项插件设置，可在面板中对照填写。手动部署时，将所需字段合并到 `data/config/astrbot_plugin_better_slack_config.json` 后重载插件。YAML 文件用于 Slack App，令牌只填在 AstrBot 的 Slack 机器人设置中。
+如需让每个线程拥有独立上下文，打开 `thread_sessions` 即可。历史补全默认关闭。将 `thread_history_limit` 调高后，其他参与者的发言和作者 ID 可能随请求发送给模型。
 
 ## 连接 Slack
 
 ### 新建应用
 
-1. 打开 [Slack Apps](https://api.slack.com/apps)，选择 **Create New App → From a manifest**，选择工作区，切换到 YAML，粘贴上表中一份 [Manifest](https://docs.slack.dev/reference/app-manifest/) 的完整内容并创建。两份模板都使用 [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)。
+1. 打开 [Slack Apps](https://api.slack.com/apps)，选择 **Create New App → From a manifest**，选择工作区，切换到 YAML，粘贴 [slack-default.yaml](examples/slack-default.yaml) 的完整内容并创建。模板使用 [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)。
 2. 在 **Basic Information → App-Level Tokens** 创建带 [`connections:write`](https://docs.slack.dev/reference/scopes/connections.write/) 的应用级令牌（`xapp-…`）。在 **OAuth & Permissions** 安装到工作区，复制 **Bot User OAuth Token**（`xoxb-…`）。
 3. 在 AstrBot 的 **机器人** 页面添加 Slack，连接模式选 `socket`。`bot_token` 填 `xoxb-…`，`app_token` 填 `xapp-…`。保存并启用，邀请机器人加入目标频道。
-4. 如果使用 B，请在插件配置中同步开启对应功能。Slack 授权与插件开关各自独立。
+4. 如需可选功能，请同时检查下方的 Slack 权限、事件订阅和对应的插件开关。
 
 **使用 Webhook** 时，关闭 Slack App 的 Socket Mode。AstrBot 连接模式选 `webhook`，填写 `bot_token` 和 `signing_secret`。将 **Event Subscriptions** 与 **Interactivity & Shortcuts** 的 Request URL 指向同一公网 HTTPS 回调地址。统一 Webhook 模式使用 AstrBot 提供的 URL，独立部署的默认路径为 `/astrbot-slack-webhook/callback`。
 
@@ -73,15 +68,15 @@ JSON 文件列出了全部 13 项插件设置，可在面板中对照填写。�
 
 | 功能 | Bot Token Scopes | Bot Events |
 | --- | --- | --- |
-| A · 频道提及和发消息 | `app_mentions:read`、`chat:write`、`channels:read`、`groups:read`、`users:read` | `app_mention` |
-| A · 私信和文件 | `im:read`、`im:history`、`im:write`、`files:read`、`files:write` | `message.im` |
-| B · 公开频道追问和快捷命令 | `channels:history` | [`message.channels`](https://docs.slack.dev/reference/events/message.channels/) |
-| B · 私有频道追问和快捷命令 | `groups:history` | [`message.groups`](https://docs.slack.dev/reference/events/message.groups/) |
-| B · 👀 和 ❌ 反馈 | [`reactions:write`](https://docs.slack.dev/reference/methods/reactions.add/) | 无需新增 |
-| B · 原生状态和停止 | [`chat:write`](https://docs.slack.dev/reference/methods/agents.sessions.setStatus/) | [`agent_session_stopped`](https://docs.slack.dev/reference/events/agent_session_stopped/) |
-| 另选 · 表情触发任务 | [`reactions:read`](https://docs.slack.dev/reference/methods/reactions.get/) 和 `users:read` | [`reaction_added`](https://docs.slack.dev/reference/events/reaction_added/) |
+| 默认 · 频道提及和发消息 | `app_mentions:read`、`chat:write`、`channels:read`、`groups:read`、`users:read` | `app_mention` |
+| 默认 · 私信和文件 | `im:read`、`im:history`、`im:write`、`files:read`、`files:write` | `message.im` |
+| 可选 · 公开频道追问和快捷命令 | `channels:history` | [`message.channels`](https://docs.slack.dev/reference/events/message.channels/) |
+| 可选 · 私有频道追问和快捷命令 | `groups:history` | [`message.groups`](https://docs.slack.dev/reference/events/message.groups/) |
+| 可选 · 👀 和 ❌ 反馈 | [`reactions:write`](https://docs.slack.dev/reference/methods/reactions.add/) | 无需新增 |
+| 可选 · 原生状态和停止 | [`chat:write`](https://docs.slack.dev/reference/methods/agents.sessions.setStatus/) | [`agent_session_stopped`](https://docs.slack.dev/reference/events/agent_session_stopped/) |
+| 可选 · 表情触发任务 | [`reactions:read`](https://docs.slack.dev/reference/methods/reactions.get/) 和 `users:read` | [`reaction_added`](https://docs.slack.dev/reference/events/reaction_added/) |
 
-[历史补全](https://docs.slack.dev/reference/methods/conversations.replies/)使用对应会话的 `*:history` 权限，无需新增事件。可按实际使用的频道类型缩小授权范围。仅订阅 `app_mention` 时，Slack 不会推送普通频道追问或单独发送的 `!stats`。
+[历史补全](https://docs.slack.dev/reference/methods/conversations.replies/)使用对应会话的 `*:history` 权限，无需新增事件。可按实际使用的频道类型缩小授权范围。订阅频道消息事件后，机器人会收到所在频道的普通消息。仅订阅 `app_mention` 时，Slack 不会推送普通频道追问或单独发送的 `!stats`。
 
 ## 与内置适配器对比
 
@@ -119,7 +114,7 @@ JSON 文件列出了全部 13 项插件设置，可在面板中对照填写。�
 
 ### 在线程里工作
 
-使用方案 B，在频道里发「@AstrBot 帮我分析这段日志」，收到回复后在同一线程追问「给出修复步骤」。普通的 `stop` 会作为聊天内容，`!stop` 才是快捷命令。显式唤醒前缀和 @ 仍由 AstrBot 处理。只提及其他用户时，机器人不会自动加入。
+开启 `thread_followups` 并订阅对应频道的消息事件后，在频道里发「@AstrBot 帮我分析这段日志」，收到回复后在同一线程追问「给出修复步骤」。普通的 `stop` 会作为聊天内容。独立线程中可用 `!stop` 停止任务。显式唤醒前缀和 @ 仍由 AstrBot 处理。只提及其他用户时，机器人不会自动加入。
 
 - **快捷命令**　`!stats` 查看用量，`!stop` 停止当前会话任务，`!reset` 清空上下文，`!new` 新建对话，`!model 2` 对应 `provider 2`。沿用内置命令权限，共享群聊的重置和新建仍需管理员权限。
 - **表情任务**　在 `reaction_triggers` 添加 `memo=请把这条回复整理成三项待办`。用户给机器人自己的文字回复加 📝 后，插件以该用户的身份将任务和引用送回原线程，忽略机器人操作。白名单与权限规则继续生效。

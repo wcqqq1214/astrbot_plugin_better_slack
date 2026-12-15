@@ -22,7 +22,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
-  <a href="#choose-a-setup">Choose a setup</a> ·
+  <a href="#default-settings">Default settings</a> ·
   <a href="#connect-slack">Connect Slack</a> ·
   <a href="#adapter-comparison">Comparison</a> ·
   <a href="#plugin-settings">Settings</a> ·
@@ -43,27 +43,22 @@ Already using Slack with AstrBot? Start here. For a new bot, [connect Slack](#co
 > [!IMPORTANT]
 > **Upgrading** preserves saved values and fills in missing keys. If you used the 1.0.0 defaults, `native_task_cards` stays off and the new `reply_mode` starts at `channel`. Choose `follow` to keep top-level channel replies. If you already saved all 13 settings on a development build, they stay as saved. Compare them with the [new defaults](examples/default.json) to adopt the full setup.
 
-## Choose a setup
+## Default settings
 
-| Setup | Best for | Plugin settings | Slack app manifest |
-| --- | --- | --- | --- |
-| **A · Default** | Shared channels. Mention the bot to get a threaded reply in the existing AstrBot session. | [default.json](examples/default.json) | [slack-default.yaml](examples/slack-default.yaml) |
-| **B · Personal agent** | A conversation per thread, follow-ups without a mention, quoted history, activity feedback and a Stop button. | [agent.json](examples/agent.json) | [slack-agent.yaml](examples/slack-agent.yaml) |
+Mention the bot in a channel to get a threaded reply in the existing AstrBot session. The [default Slack app manifest](examples/slack-default.yaml) subscribes only to mentions and direct messages. Mention the bot again when following up in a channel thread.
 
-**To switch from A to B**, turn on `thread_sessions`, `thread_followups`, `ack_reaction` and `agent_status`, set `thread_history_limit` to `10` and add the Slack scopes and events below. Neither setup assigns tasks to reactions.
+Fresh installs use all 13 values in [default.json](examples/default.json) automatically. For manual deployments, merge the desired fields into `data/config/astrbot_plugin_better_slack_config.json` and reload the plugin. Enter tokens only in AstrBot’s Slack bot settings.
 
-Setup B receives ordinary messages in channels the bot has joined. When the bot first joins an existing discussion, it can send the model up to 10 prior messages with author IDs, including messages written by other people. For separate conversations alone, turn on `thread_sessions` and leave the history limit at `0`.
-
-The JSON files list all 13 plugin settings. Use them as a reference in the WebUI or merge the desired fields into `data/config/astrbot_plugin_better_slack_config.json` and reload the plugin. Use the YAML files in Slack. Enter tokens only in AstrBot’s Slack bot settings.
+For a separate conversation per thread, enable `thread_sessions`. History is off by default. Increasing `thread_history_limit` may send other participants’ messages and author IDs to the model.
 
 ## Connect Slack
 
 ### Create a new app
 
-1. In [Slack Apps](https://api.slack.com/apps), select **Create New App → From a manifest** and choose a workspace. Switch to YAML and paste one complete [manifest](https://docs.slack.dev/reference/app-manifest/) from the table above. Both templates use [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/).
+1. In [Slack Apps](https://api.slack.com/apps), select **Create New App → From a manifest** and choose a workspace. Switch to YAML and paste the complete [slack-default.yaml](examples/slack-default.yaml) manifest. This template uses [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/).
 2. Under **Basic Information → App-Level Tokens**, generate an app-level token (`xapp-…`) with [`connections:write`](https://docs.slack.dev/reference/scopes/connections.write/). Under **OAuth & Permissions**, install the app to your workspace and copy the **Bot User OAuth Token** (`xoxb-…`).
 3. Add a Slack bot in AstrBot. Choose `socket` mode and enter `xoxb-…` as `bot_token` and `xapp-…` as `app_token`. Save and enable the bot, then invite it to the target channel.
-4. For B, enable the corresponding plugin settings as well. Slack permissions and plugin options are configured separately.
+4. For optional features, check the Slack scopes and events below and enable the corresponding plugin settings.
 
 **For webhooks**, turn off Socket Mode in Slack. Set AstrBot to `webhook` mode and enter `bot_token` and `signing_secret`. Use the same public HTTPS callback URL for **Event Subscriptions** and **Interactivity & Shortcuts**. Use the URL provided by AstrBot for unified webhooks. The standalone server defaults to `/astrbot-slack-webhook/callback`.
 
@@ -73,15 +68,15 @@ Preserve your app’s existing manifest. Add only the required entries under **O
 
 | Feature | Bot Token Scopes | Bot Events |
 | --- | --- | --- |
-| A · Mentions and posting | `app_mentions:read`, `chat:write`, `channels:read`, `groups:read`, `users:read` | `app_mention` |
-| A · Direct messages and files | `im:read`, `im:history`, `im:write`, `files:read`, `files:write` | `message.im` |
-| B · Public channel follow-ups and commands | `channels:history` | [`message.channels`](https://docs.slack.dev/reference/events/message.channels/) |
-| B · Private channel follow-ups and commands | `groups:history` | [`message.groups`](https://docs.slack.dev/reference/events/message.groups/) |
-| B · 👀 and ❌ feedback | [`reactions:write`](https://docs.slack.dev/reference/methods/reactions.add/) | No extra event |
-| B · Native status and Stop | [`chat:write`](https://docs.slack.dev/reference/methods/agents.sessions.setStatus/) | [`agent_session_stopped`](https://docs.slack.dev/reference/events/agent_session_stopped/) |
+| Default · Mentions and posting | `app_mentions:read`, `chat:write`, `channels:read`, `groups:read`, `users:read` | `app_mention` |
+| Default · Direct messages and files | `im:read`, `im:history`, `im:write`, `files:read`, `files:write` | `message.im` |
+| Optional · Public channel follow-ups and commands | `channels:history` | [`message.channels`](https://docs.slack.dev/reference/events/message.channels/) |
+| Optional · Private channel follow-ups and commands | `groups:history` | [`message.groups`](https://docs.slack.dev/reference/events/message.groups/) |
+| Optional · 👀 and ❌ feedback | [`reactions:write`](https://docs.slack.dev/reference/methods/reactions.add/) | No extra event |
+| Optional · Native status and Stop | [`chat:write`](https://docs.slack.dev/reference/methods/agents.sessions.setStatus/) | [`agent_session_stopped`](https://docs.slack.dev/reference/events/agent_session_stopped/) |
 | Optional · Reaction tasks | [`reactions:read`](https://docs.slack.dev/reference/methods/reactions.get/) and `users:read` | [`reaction_added`](https://docs.slack.dev/reference/events/reaction_added/) |
 
-[Thread history](https://docs.slack.dev/reference/methods/conversations.replies/) uses the `*:history` scope for the conversation type and needs no extra event. Limit the scopes to the channel types you use. A subscription to `app_mention` alone misses ordinary channel replies and standalone commands such as `!stats`.
+[Thread history](https://docs.slack.dev/reference/methods/conversations.replies/) uses the `*:history` scope for the conversation type and needs no extra event. Limit the scopes to the channel types you use. Channel message subscriptions deliver ordinary messages in joined channels. A subscription to `app_mention` alone misses ordinary channel replies and standalone commands such as `!stats`.
 
 ## Adapter comparison
 
@@ -119,7 +114,7 @@ The baseline is the [Slack adapter in AstrBot 4.30.4](https://github.com/AstrBot
 
 ### Work in a thread
 
-With setup B, ask “@AstrBot Analyze this log” in a channel. After the bot replies, ask “How do I fix it?” in the thread. Plain `stop` is conversation text. Use `!stop` for the command. AstrBot still handles explicit prefixes and mentions. The bot stays out of replies that mention only other people.
+After enabling `thread_followups` and subscribing to the channel’s message events, ask “@AstrBot Analyze this log” in a channel. After the bot replies, ask “How do I fix it?” in the thread. Plain `stop` is conversation text. In an isolated thread, use `!stop` for the command. AstrBot still handles explicit prefixes and mentions. The bot stays out of replies that mention only other people.
 
 - **Commands** — `!stats` shows usage, `!stop` stops the session task, `!reset` clears context, `!new` starts a conversation and `!model 2` maps to `provider 2`. Built-in permissions apply. Shared group resets and new conversations still require an administrator.
 - **Reaction tasks** — Add `memo=Turn this reply into three action items` to `reaction_triggers`. When someone adds 📝 to the bot’s text reply, the task runs as that person with the reply quoted in the original thread. Bot reactions are ignored. Allowlists and permissions still apply.

@@ -21,7 +21,7 @@
 
 `_conf_schema.json` supplies the WebUI defaults. AstrBot retains saved values, including explicit `false`, and fills only missing keys. `PluginSettings` supplies the same defaults for partial configuration dictionaries. `update_settings` converts the reaction rule list into a lookup table.
 
-Keep both default sets, [the default example](../examples/default.json) and the settings tables in both READMEs in sync. [The personal agent example](../examples/agent.json) adds thread isolation, follow-ups, ten messages of history, acknowledgements and native status. Both [default](../examples/slack-default.yaml) and [agent](../examples/slack-agent.yaml) manifests use Socket Mode. They omit reaction read access because both examples leave reaction triggers empty.
+Keep both default sets, [the default example](../examples/default.json) and the settings tables in both READMEs in sync. The [Socket Mode manifest](../examples/slack-default.yaml) subscribes to mentions and direct messages. The READMEs list additional scopes and events for optional features.
 
 `reply_mode=channel` changes the Slack destination while preserving AstrBot's session ID by default. The command aliases require an isolated thread. Task cards require a streaming thread and tool status output. The plugin and platform card switches are combined with logical OR. Leave AstrBot profile preferences and other platforms unchanged.
 

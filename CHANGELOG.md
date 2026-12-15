@@ -19,7 +19,7 @@
 ### 新增
 
 - 支持自动开线程、独立线程会话、免 @ 追问、内置命令别名和首次进入时的历史引用。
-- 安装包附带默认和个人 Agent 两套 JSON 配置、对应的 Socket Mode Manifest 和中英文设置指南。
+- 安装包附带默认 JSON 配置、Socket Mode Manifest 和中英文设置指南。
 - 支持 👀 和 ❌ 反馈、Slack 原生处理状态与停止按钮，以及配置表情触发的任务。
 - 支持读取 Slack 表格，并由当前 Slack 对话专用的工具发送可排序表格和四类图表。
 - 任务卡片展示工具名称、进度与耗时，合并连续重复调用。频道消息和提及事件可按同一条原消息去重。
@@ -27,7 +27,7 @@
 ### Added
 
 - Automatic threads, isolated conversations, follow-ups without a mention, command aliases and first-entry history.
-- Default and personal agent JSON settings, matching Socket Mode manifests and bilingual setup guides in the release ZIP.
+- Default JSON settings, a Socket Mode manifest and bilingual setup guides in the release ZIP.
 - Reaction feedback, native processing status and Stop, and configurable reaction tasks.
 - Slack table input and a request-scoped tool for sortable tables and four chart types.
 - Progress counts, timing and grouped tool calls on task cards. Deduplication across message and mention events for the same post.
