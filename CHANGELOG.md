@@ -1,56 +1,54 @@
 # Changelog
 
-## [Unreleased]
-
 ## [v1.1.0] - 2026-12-15
 
 ### 升级说明
 
-- 新安装默认在频道开线程（`reply_mode=channel`），私信直接回复。任务卡片、表格与图表、独立线程快捷命令默认开启。线程隔离、免 @ 追问和历史补全仍需主动开启。
-- 已保存的值保持不变。使用 1.0.0 默认配置的用户需手动开启 `native_task_cards`。希望继续在频道顶层回复时，将 `reply_mode` 设为 `follow`。
-- 在插件卡片的「配置」中调整开关。任务卡片还需要在 Slack 使用的 AstrBot 配置文件中开启「流式输出」和「输出工具调用信息」。
+- **默认行为升级**：新安装默认在频道自动开线程（`reply_mode=channel`），私信直接回复；任务卡片、原生表格图表与独立线程快捷命令默认开启；线程隔离、免 `@` 追问与历史补全保持按需开启。
+- **平滑保留旧配置**：已有配置不会被覆盖。若从 `1.0.0` 升级并保留了当时默认值，需手动开启 `native_task_cards`；希望继续在频道顶层回复可将 `reply_mode` 设为 `follow`。
+- **配合设置**：在插件卡片的「配置」中调整选项。使用任务进度卡片需在 Slack 所用的 AstrBot 配置文件中开启「流式输出」和「输出工具调用信息」。
 
 ### Upgrade notes
 
-- Fresh installs start threads in channels (`reply_mode=channel`) and reply directly in DMs. Task cards, data blocks and isolated thread commands default to on. Thread isolation, follow-ups without mentions and history remain opt-in.
-- Existing values are preserved. Users with 1.0.0 defaults can enable `native_task_cards` manually. Choose `reply_mode=follow` to keep top-level channel replies.
-- Use Configure on the plugin card. For task cards, also enable Streaming Output and Show Tool Call Information in the AstrBot profile used by Slack.
+- **Updated defaults**: Fresh installs start threads in channels (`reply_mode=channel`) and reply directly in DMs. Task cards, native data blocks and isolated thread commands default to on; thread isolation, unmentioned follow-ups and history quoting remain opt-in.
+- **Existing configs preserved**: Saved settings stay untouched. Users upgrading with `1.0.0` defaults can enable `native_task_cards` manually, or set `reply_mode=follow` to keep top-level channel replies.
+- **Companion settings**: Configure options from **Configure** on the plugin card. For task cards, also enable **Streaming Output** and **Show Tool Call Information** in the AstrBot profile used by Slack.
 
 ### 新增
 
-- 支持自动开线程、独立线程会话、免 @ 追问、内置命令别名和首次进入时的历史引用。
-- 安装包附带默认 JSON 配置、Socket Mode Manifest 和中英文设置指南。
-- 支持 👀 和 ❌ 反馈、Slack 原生处理状态与停止按钮，以及配置表情触发的任务。
-- 支持读取 Slack 表格，并由当前 Slack 对话专用的工具发送可排序表格和四类图表。
-- 任务卡片展示工具名称、进度与耗时，合并连续重复调用。频道消息和提及事件可按同一条原消息去重。
+- **线程会话与上下文**：支持频道自动开线程、独立线程会话、免 `@` 追问、`!stop` 等快捷命令别名以及首次进入线程时的历史消息引用。
+- **反馈与交互控制**：支持 👀 / ❌ 处理表情反馈、Slack 原生处理状态与停止按钮，以及可配置的表情触发任务（`reaction_triggers`）。
+- **原生表格与图表**：支持解析收到的 Slack 表格，并为当前对话提供 `slack_send_data` 工具发送可排序表格与折线图、柱状图、面积图、饼图。
+- **开箱配置与文档**：发行压缩包内置默认 JSON 配置、Socket Mode Manifest 与中英文开发指南。
+- **卡片与去重增强**：任务进度卡片支持显示工具名称、实时进度与耗时，合并连续重复调用；频道消息与提及事件可按原消息统一去重。
 
 ### Added
 
-- Automatic threads, isolated conversations, follow-ups without a mention, command aliases and first-entry history.
-- Default JSON settings, a Socket Mode manifest and bilingual setup guides in the release ZIP.
-- Reaction feedback, native processing status and Stop, and configurable reaction tasks.
-- Slack table input and a request-scoped tool for sortable tables and four chart types.
-- Progress counts, timing and grouped tool calls on task cards. Deduplication across message and mention events for the same post.
+- **Thread conversations & context**: Automatic channel threads, isolated thread sessions, unmentioned follow-ups, command aliases (`!stop`, etc.) and first-entry thread history quoting.
+- **Feedback & controls**: Reaction status feedback (👀 / ❌), native processing status with a Stop button, and configurable reaction-triggered tasks (`reaction_triggers`).
+- **Native tables & charts**: Slack table input parsing and the request-scoped `slack_send_data` tool for sortable tables and line, bar, area and pie charts.
+- **Bundled onboarding assets**: Default JSON config, Socket Mode app manifest and bilingual guides included in the release archive.
+- **Richer cards & dedup**: Progress counts, elapsed timing and grouped consecutive tool calls on task cards, plus deduplication across message and mention events for the same post.
 
 ### 内部调整
 
-- 将流式输出和工具错误处理限定在 Slack 消息上，保留 AstrBot 的会话、追踪、历史和其他平台的发送逻辑。
+- **精准作用域收敛**：将流式输出与结构化工具报错 Hook 严格限定于 Slack 事件，完整保留 AstrBot 在会话管理、追踪、历史与其余平台上的原生发送逻辑。
 
 ### Changed
 
-- Scoped stream handling and tool errors to Slack events. AstrBot continues to own sessions, tracing, history and delivery on other platforms.
+- **Scoped Slack hooks**: Scoped stream handling and structured tool errors strictly to Slack events while leaving AstrBot in charge of sessions, tracing, history and other platforms.
 
 ### 修复
 
-- 免 @ 追问和表情任务不再误触内置命令。频道使用单独配置时，仍可在原会话中追问和触发表情任务。
-- 线程历史只补充一次，重置或新建对话后不会因重启重新导入。定时消息成功发送到线程后也可直接追问。
-- 读取以 `Error:` 开头的普通日志时，文件工具不再把正文误报为执行失败。
+- **免 `@` 与表情触发隔离**：免 `@` 追问与表情任务不再误触内置命令；频道配置独立 Profile 时仍可在原会话正常追问与触发表情任务。
+- **历史去重与定时追问**：线程历史仅在首次进入时引用一次，重载、重置或新建对话后不会重复导入；定时消息成功发往线程后也支持继续追问。
+- **日志文本误判**：读取以 `Error:` 开头的普通日志正文时，文件工具不再误报为工具执行失败。
 
 ### Fixed
 
-- Kept automatic follow-ups and reaction tasks separate from command matching and available under custom channel profiles.
-- Preserved one-time thread history across reloads, resets and new conversations. Successful scheduled thread replies now allow follow-ups.
-- Stopped treating ordinary log text beginning with `Error:` as a file read failure.
+- **Follow-up & reaction isolation**: Kept unmentioned follow-ups and reaction tasks separate from command matching and working under custom channel profiles.
+- **One-time history & scheduled threads**: Preserved one-time thread history across reloads, resets and new conversations, and enabled follow-ups after successful scheduled thread posts.
+- **Plain log false positives**: Stopped treating ordinary file content beginning with `Error:` as a file-read execution failure.
 
 ## [v1.0.0] - 2026-12-15
 

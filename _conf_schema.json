@@ -1,33 +1,33 @@
 {
   "enable_progressive_streaming": {
-    "description": "启用原生 Markdown 与渐进式流式回复",
+    "description": "原生 Markdown 与流式回复",
     "type": "bool",
     "default": true,
-    "hint": "使用 Slack 原生 Markdown，长回复按 12,000 字符分片并保留代码块。开启 AstrBot 的「流式输出」后，线程内优先使用原生流式回复，其他情况原地更新消息。"
+    "hint": "使用 Slack 原生 Markdown 渲染并自动拆分长消息；开启 AstrBot「流式输出」后支持边生成边输出。"
   },
   "native_task_cards": {
-    "description": "启用 Slack 任务进度卡片（线程内）",
+    "description": "线程任务进度卡片",
     "type": "bool",
     "default": true,
-    "hint": "在线程中显示工具名称、耗时和进度。需开启渐进式回复、AstrBot 的「流式输出」和「输出工具调用信息」。不支持原生卡片时显示文本清单。要关闭卡片，请同时关闭 Slack 平台的任务进度卡片。"
+    "hint": "在线程中展示工具进度与耗时（需开启流式输出与「输出工具调用信息」；不支持原生卡片时自动降级为文本清单）。"
   },
   "enable_event_dedup": {
-    "description": "启用 Slack 事件去重",
+    "description": "事件去重",
     "type": "bool",
     "default": true,
-    "hint": "对 Webhook 和 Socket Mode 的重复事件去重，包括同一条消息的提及和频道事件。处理失败或取消后允许重试。"
+    "hint": "拦截 Webhook 与 Socket Mode 的重复推送（含同一消息的频道与提及事件），失败或取消后仍允许重试。"
   },
   "enable_structured_tool_errors": {
-    "description": "启用结构化工具错误上报",
+    "description": "工具失败精确上报",
     "type": "bool",
     "default": true,
-    "hint": "将直接发送消息、图片和常用内置工具的失败结果标记为错误，供模型和任务卡片识别。"
+    "hint": "将发图、发消息及内置工具的失败准确标记为错误，供模型和任务卡片识别。"
   },
   "reply_mode": {
     "description": "回复位置",
     "type": "string",
     "default": "channel",
-    "hint": "channel 在频道自动开线程，私信直接回复。follow 只跟随已有线程。always 在频道和私信都自动开线程。回复位置不改变会话 ID。",
+    "hint": "channel：频道开线程、私信直复；follow：仅跟随已有线程；always：频道与私信均开线程（不影响会话隔离）。",
     "options": [
       "follow",
       "channel",
@@ -35,51 +35,51 @@
     ]
   },
   "thread_sessions": {
-    "description": "按 Slack 线程隔离会话",
+    "description": "按线程隔离会话",
     "type": "bool",
     "default": false,
-    "hint": "每个线程使用独立的 AstrBot 会话，保留平台按用户隔离的设置。若使用完整会话 ID 配置路由或白名单，请先阅读 README。"
+    "hint": "每个线程拥有独立上下文（保留按用户隔离）。如在路由或白名单中填写了完整会话 ID，开启后需同步更新。"
   },
   "thread_followups": {
-    "description": "参与过的频道线程内免 @ 追问",
+    "description": "线程内免 @ 追问",
     "type": "bool",
     "default": false,
-    "hint": "仅在机器人发起或已回复的线程中自动唤醒。普通追问不会触发内置命令。提及其他用户时不主动加入。需要订阅对应频道的 message 事件。"
+    "hint": "在机器人已参与的频道线程中可直接追问（@ 其他用户时不打断）。需订阅频道 message 事件。"
   },
   "thread_commands": {
-    "description": "启用线程内快捷命令",
+    "description": "线程快捷命令",
     "type": "bool",
     "default": true,
-    "hint": "仅在开启「按 Slack 线程隔离会话」的独立线程里生效。!stop、!reset、!new、!stats 和 !model 沿用 AstrBot 内置命令权限。"
+    "hint": "独立线程内支持 !stop / !reset / !new / !stats / !model（需先开启「按线程隔离会话」，沿用原命令权限）。"
   },
   "thread_history_limit": {
-    "description": "首次进入线程时补充历史消息条数",
+    "description": "首次进线程补充历史条数",
     "type": "int",
     "default": 0,
-    "hint": "仅对独立线程生效，需相应的 history 权限。0 关闭，最多 20 条。首次补全会将包括其他参与者在内的作者 ID 和消息文字发送给模型。重置或新建对话后不会重新导入。"
+    "hint": "0 关闭，最多 20 条（仅独立线程生效，需对应 history 权限）。开启后首次会把线程内其他人的消息与作者 ID 发给模型。"
   },
   "ack_reaction": {
-    "description": "用表情反馈处理状态",
+    "description": "表情反馈处理状态",
     "type": "bool",
     "default": false,
-    "hint": "Agent 开始处理时添加 👀，首次回复或处理结束时移除，失败时添加 ❌。需要 reactions:write。"
+    "hint": "处理中加 👀、回复或结束后移除、失败加 ❌。需 reactions:write。"
   },
   "agent_status": {
-    "description": "启用 Slack 原生处理状态与停止按钮",
+    "description": "原生处理状态与停止按钮",
     "type": "bool",
     "default": false,
-    "hint": "在线程中展示处理状态。订阅 agent_session_stopped 后，发起人可通过 Slack 原生停止按钮中止自己的请求。"
+    "hint": "在线程显示处理状态；订阅 agent_session_stopped 后支持通过 Slack 停止按钮中止请求。"
   },
   "native_data_blocks": {
-    "description": "启用 Slack 原生表格与图表",
+    "description": "原生表格与图表",
     "type": "bool",
     "default": true,
-    "hint": "将收到的 Slack 表格转为文本，并给支持工具调用的模型提供 slack_send_data，用于在当前对话发送表格、折线图、柱状图、面积图和饼图。"
+    "hint": "解析收到的 Slack 表格，并为模型提供 slack_send_data 工具发送表格及折线/柱状/面积/饼图。"
   },
   "reaction_triggers": {
-    "description": "表情触发的任务",
+    "description": "表情触发任务",
     "type": "list",
     "default": [],
-    "hint": "每行填写 表情名=任务，例如 memo=请总结这条回复。仅接受用户给本机器人消息添加的表情。需要 reactions:read 并订阅 reaction_added。"
+    "hint": "每行填 表情名=指令（如 memo=总结这条回复），仅响应机器人消息上的表情。需 reactions:read 与 reaction_added。"
   }
 }
