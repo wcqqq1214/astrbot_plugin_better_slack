@@ -12,6 +12,10 @@
 </p>
 
 <p align="center">
+  <img src="https://count.getloli.com/get/@astrbot_plugin_better_slack?theme=moebooru" alt="仓库访问计数">
+</p>
+
+<p align="center">
   <strong>简体中文</strong> · <a href="README_en.md">English</a>
 </p>
 
