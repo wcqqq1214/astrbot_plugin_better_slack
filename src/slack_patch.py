@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections import OrderedDict
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
@@ -18,7 +19,7 @@ from astrbot.api.platform import Platform
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.platform.register import platform_registry
-from astrbot.core.platform.sources.slack.client import SlackWebhookClient
+from astrbot.core.platform.sources.slack import client as slack_client
 from astrbot.core.platform.sources.slack.slack_adapter import SlackAdapter
 from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
 from starlette.responses import Response
@@ -35,6 +36,14 @@ _STATE_ATTR = "_better_slack_slack_patch_state"
 _PENDING_503: ContextVar[list[bool] | None] = ContextVar(
     "_better_slack_pending_503", default=None
 )
+
+
+class _SlackClientLogger(logging.LoggerAdapter):
+    def process(self, msg, kwargs):
+        """Keep the webhook's verification token and message body out of logs."""
+        if isinstance(msg, str) and msg.startswith("Received Slack event: "):
+            msg = "Received Slack event."
+        return msg, kwargs
 
 
 def ensure_event_attrs(event: SlackMessageEvent) -> None:
@@ -491,7 +500,12 @@ def install(current_context: Callable[[], Any]) -> Callable[[], None]:
                 "adapter_handle_webhook_event",
                 "async",
             ),
-            (SlackWebhookClient, "handle_callback", "webhook_handle_callback", "async"),
+            (
+                slack_client.SlackWebhookClient,
+                "handle_callback",
+                "webhook_handle_callback",
+                "async",
+            ),
         ]
         try:
             for target, attr, key, mode in patches:
@@ -530,12 +544,19 @@ def install(current_context: Callable[[], Any]) -> Callable[[], None]:
                     setattr(target, attr, raw)
             raise
 
+    if "client_logger" not in state:
+        state["client_logger"] = _SlackClientLogger(slack_client.logger, {})
+        slack_client.logger = state["client_logger"]
     state.update(handlers)
     saved_meta = _sync_platform_metadata(True)
 
     def remove() -> None:
         if state["generation"] is generation:
             state["active"] = False
+            state["generation"] = None
+            client_logger = state.pop("client_logger")
+            if slack_client.logger is client_logger:
+                slack_client.logger = client_logger.logger
             _restore_platform_metadata(saved_meta)
 
     return remove

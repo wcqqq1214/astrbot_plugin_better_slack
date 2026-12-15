@@ -31,7 +31,8 @@ Keep `_conf_schema.json`, `PluginSettings` (`src/config_state.py`), [the default
 - **Generation guards**: Reloading updates handlers and settings in place; only the active generation can deactivate its handlers, and outer dispatchers remain in place so unloading does not clobber hooks added by other plugins.
 - **Hot-rebind on live adapters**: Because `SlackAdapter` captures bound handler methods on `webhook_client.event_handler` and `socket_client.event_handler` during initialization, `rebind_running_adapters()` updates live adapter metadata and client handlers on `initialize()` and restores original flags on `terminate()`.
 - **Async generator teardown**: Wrapper async generators close upstream generators with `aclosing(...)` so cancellations and downstream errors unwind turns immediately without leaking locks.
-- **Direct delivery**: AstrBot terminates a direct-delivery turn on `None`. The executor hook preserves that signal and avoids duplicate `CallToolResult(isError=True)` items when AstrBot core already reports the error.
+- **Direct delivery.** After sending a table or chart, `slack_send_data` returns `None` to finish the turn. Pass `final=false` when another action or an explanation should follow. Caller-owned turns still receive prepared content without a Slack post. The executor preserves AstrBot’s direct-delivery signal and reports each delivery error once.
+- **Webhook logs.** While the plugin is active, the Slack client logs a receipt in place of the raw webhook payload. The adapter leaves signature warnings and other platforms’ logs unchanged.
 
 ## Thread routing invariants
 

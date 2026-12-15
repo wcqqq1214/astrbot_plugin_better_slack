@@ -10,6 +10,7 @@ import pytest
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import Plain
 from astrbot.api.platform import AstrBotMessage, MessageMember, MessageType
+from astrbot.core.platform.sources.slack import client as slack_client
 from astrbot.core.platform.sources.slack.client import (
     SlackSocketClient,
     SlackWebhookClient,
@@ -22,6 +23,7 @@ from astrbot_plugin_better_slack.src import runtime
 @pytest.mark.asyncio
 async def test_hot_install_rebinds_running_adapter_and_uninstall_restores():
     runtime.terminate()
+    original_logger = slack_client.logger
 
     queue = asyncio.Queue()
     adapter = SlackAdapter(
@@ -87,6 +89,7 @@ async def test_hot_install_rebinds_running_adapter_and_uninstall_restores():
 
     # Terminate restores upstream behavior cleanly.
     await plugin2.terminate()
+    assert slack_client.logger is original_logger
     assert adapter.meta().support_streaming_message is False
     reverted_event = adapter.create_event(msg)
     assert getattr(reverted_event, "native_task_cards", False) is False

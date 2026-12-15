@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -50,6 +51,7 @@ def ingress(request, monkeypatch):
     async def deliver(event_id="Ev1", valid=True):
         payload = {
             "type": "event_callback",
+            "token": "private-webhook-token",
             "event_id": event_id,
             "event": {
                 "type": "message",
@@ -95,7 +97,8 @@ def ingress(request, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_concurrent_and_completed_retries_send_only_one_reply(ingress):
+async def test_concurrent_and_completed_retries_send_only_one_reply(ingress, caplog):
+    caplog.set_level(logging.INFO, logger="astrbot")
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def users_info(**kwargs):
@@ -115,6 +118,9 @@ async def test_concurrent_and_completed_retries_send_only_one_reply(ingress):
         release.set()
         await first
     assert await ingress.deliver() == 200 and ingress.queue.qsize() == 1
+    if ingress.mode == "webhook":
+        assert "Slack request signature verification failed" in caplog.text
+        assert "private-webhook-token" not in caplog.text
     event = ingress.queue.get_nowait()
     event.set_result(MessageEventResult(chain=[Plain("Only reply")]))
     stage = RespondStage()
