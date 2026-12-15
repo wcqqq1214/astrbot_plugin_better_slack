@@ -10,17 +10,17 @@ class PluginSettings:
     """Mutable live configuration shared across active runtime patches."""
 
     enable_progressive_streaming: bool = True
-    native_task_cards: bool = False
+    native_task_cards: bool = True
     enable_event_dedup: bool = True
     enable_structured_tool_errors: bool = True
-    reply_mode: str = "follow"
+    reply_mode: str = "channel"
     thread_sessions: bool = False
     thread_followups: bool = False
-    thread_commands: bool = False
+    thread_commands: bool = True
     thread_history_limit: int = 0
     ack_reaction: bool = False
     agent_status: bool = False
-    native_data_blocks: bool = False
+    native_data_blocks: bool = True
     reaction_triggers: dict[str, str] = field(default_factory=dict)
 
     @property

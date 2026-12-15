@@ -1,4 +1,4 @@
-"""Verify opt-in Slack task progress cards and fallback behavior."""
+"""Verify Slack task progress cards and fallback behavior."""
 
 import asyncio
 from types import SimpleNamespace
@@ -27,6 +27,7 @@ from astrbot.core.pipeline.respond.stage import RespondStage
 from astrbot.core.platform.sources.slack.slack_adapter import SlackAdapter
 from astrbot.core.platform.sources.slack.slack_event import SlackMessageEvent
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest
+from astrbot_plugin_better_slack.src.config_state import update_settings
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
@@ -411,7 +412,7 @@ async def test_text_fallback_compacts_lists_titles_and_closes_pending(thread_eve
 
 
 @pytest.mark.asyncio
-async def test_cancelled_task_card_and_opt_in_thread_gate(thread_event):
+async def test_cancelled_task_card_and_platform_override(thread_event):
     async def chunks():
         yield MessageChain([Json(data={"id": "t1", "name": "probe"})], type="tool_call")
         raise asyncio.CancelledError
@@ -427,6 +428,7 @@ async def test_cancelled_task_card_and_opt_in_thread_gate(thread_event):
     assert [u["status"] for u in updates] == ["in_progress", "error"]
     assert thread_event.api.await_args_list[-1].args[0] == "chat.stopStream"
 
+    update_settings({"native_task_cards": False, "reply_mode": "follow"})
     adapter = SlackAdapter(
         {
             "id": "slack",

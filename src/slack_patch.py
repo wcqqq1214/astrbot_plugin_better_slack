@@ -97,7 +97,7 @@ def _sync_platform_metadata(active: bool) -> dict[str, bool]:
                 items["slack_native_task_cards"] = {
                     "description": "Slack 任务进度卡片",
                     "type": "bool",
-                    "hint": "在已有 Slack 线程的流式回复中展示工具执行进度（可选）；不支持原生卡片的工作区会回退为原地编辑的文本进度。",
+                    "hint": "此开关或 Better Slack 插件中的任务进度卡片任一开启，即可在线程流式回复中显示工具进度。关闭卡片需同时关闭两处开关。",
                     "obvious_hint": False,
                 }
                 saved["added_item"] = True

@@ -21,156 +21,136 @@
 </p>
 
 <p align="center">
-  <a href="#效果对比">效果对比</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="#原生-markdown-与智能分片">Markdown</a> ·
-  <a href="#渐进式流式回复">流式输出</a> ·
-  <a href="#任务进度卡片">任务卡片</a> ·
-  <a href="#事件去重与工具报错">去重与报错</a> ·
+  <a href="#两套配置">两套配置</a> ·
+  <a href="#连接-slack">连接 Slack</a> ·
+  <a href="#与内置适配器对比">功能对比</a> ·
   <a href="#插件设置">插件设置</a> ·
   <a href="#常见问题">常见问题</a>
 </p>
 
----
-
-同时支持 **Socket Mode** 与 **Webhook Mode**，需要 **AstrBot 4.30.0+**。启用后即刻生效，停用或卸载自动恢复 AstrBot 原始 Slack 行为。
-
-## 效果对比
-
-| 体验维度 | 原生 Slack 适配器 | Better Slack |
-| --- | --- | --- |
-| **Markdown 排版** | 仅支持 `mrkdwn` 文本块，标题、嵌套列表容易格式错乱 | 原生 Markdown 渲染，完整保留列表缩进、引用、链接与 `@` 提及 |
-| **长回复与代码块** | 单条超长容易被 Slack 拒收或破坏格式 | 按段落与换行拆分为 ≤ 12,000 字符分片，跨分片代码块自动闭合续接 |
-| **回复方式** | 等整段生成完毕才一次发出 | 线程内原生流式输出，频道与受限工作区自动原地编辑消息 |
-| **工具进度** | 调用工具期间无过程反馈 | 可选实时任务进度卡片，不支持时自动降级为原地更新的文本清单 |
-| **重复消息** | 超时重推或并发投递会重复回复 | Webhook 与 Socket Mode 统一拦截重复事件，处理失败自动解锁重试 |
-| **工具失败反馈** | 发图或工具执行失败时常返回普通提示语，容易误判为成功 | 结构化标记工具失败，模型与进度卡片均可准确感知失败状态 |
+Better Slack 增强 AstrBot 自带的 Slack 适配器，支持 **Socket Mode** 和 **Webhook**。需要 AstrBot 4.30.0+ 和 Python 3.12+。启用后对已运行的 Slack 实例生效，停用或卸载即可恢复内置行为。无需修改 AstrBot 核心。
 
 ## 快速开始
 
-### 安装与启用
+**已经接入 Slack** 的用户可以直接安装。第一次配置机器人，请先[连接 Slack](#连接-slack)。
 
-1. 在 AstrBot 管理面板 **插件 → 安装插件** 中导入本仓库，或将项目放入 `data/plugins/astrbot_plugin_better_slack`。
-2. 启用插件即可，**无需重启 AstrBot**——已在运行的 Slack 机器人会自动热升级。
-3. 如需边生成边输出，请确认在 AstrBot **配置 → 对话设置** 中开启了 **流式输出（`streaming_response`）**。
+1. 打开 AstrBot WebUI 的 **插件 → 已安装 → 安装插件（+）**，输入 `https://github.com/wcqqq1214/astrbot_plugin_better_slack` 或上传发布 ZIP，然后启用 Better Slack。
+2. 在 **插件 → 已安装 → Better Slack → 配置** 调整开关。保存后 AstrBot 自动重载插件。若当前配置文件限制了可用插件，请将 Better Slack 加入该配置文件。
+3. 想要边生成边回复，在 **配置文件** 中选择 Slack 使用的配置文件，搜索并打开 **流式输出**（`streaming_response`）。使用 AstrBot 内置 Agent 时，再打开 **输出工具调用信息**（`show_tool_use_status`）即可在流式线程中看到工具进度。AstrBot 4.30.4 默认关闭这两项。多个平台共用配置文件时，建议为 Slack 单独配置。
+4. 在已邀请机器人的频道里发送「@AstrBot 把周一 12、周二 9、周三 18 的请求量画成柱状图」。默认回复在这条消息下，支持工具调用的模型可用 `slack_send_data` 发图。私信默认直接回复。
 
-### 开启任务进度卡片（可选）
+> [!IMPORTANT]
+> **从旧版升级** 时，AstrBot 保留已保存的值，只补缺失项。1.0.0 默认关闭的 `native_task_cards` 会保持关闭，新补的 `reply_mode` 为 `channel`。希望继续在频道顶层回复时，选 `follow`。如果已使用开发版，原有的 13 项设置都会保留。要完整采用新版默认值，请对照[默认配置](examples/default.json)调整。
 
-任务进度卡片默认关闭，支持已有线程和自动创建的线程。开启流式回复后，可在以下任一位置启用卡片。
+## 两套配置
 
-- **插件设置（推荐）**：开启 **启用 Slack 任务进度卡片（`native_task_cards`）**，保存并重载插件；或
-- **Slack 平台设置**：勾选 **Slack 任务进度卡片**。
+| 方案 | 适合的用法 | 插件配置 | Slack App Manifest |
+| --- | --- | --- | --- |
+| **A · 默认** | 共享频道。@ 机器人后在线程中回复，继续使用原有 AstrBot 会话。 | [default.json](examples/default.json) | [slack-default.yaml](examples/slack-default.yaml) |
+| **B · 个人 Agent** | 每个线程独立对话，可以直接追问、引用已有讨论、查看处理状态并停止任务。 | [agent.json](examples/agent.json) | [slack-agent.yaml](examples/slack-agent.yaml) |
 
-> [!NOTE]
-> 在支持原生任务卡片的工作区中会渲染可折叠的进度卡片；若工作区暂未开放相关能力，插件会自动平滑切换为一条原地更新的文本进度清单，不影响最终回答。
+**从 A 切到 B**，打开 `thread_sessions`、`thread_followups`、`ack_reaction`、`agent_status`，将 `thread_history_limit` 设为 `10`，并补齐下方的 Slack 权限和事件。两套方案均不预设表情任务。
 
-<details>
-<summary>查看 Slack App 权限与工作区兼容说明</summary>
+B 会接收机器人所在频道的普通消息。首次加入已有讨论时，最多会将 10 条历史消息的作者 ID 和文字发给模型，可能包含其他人的发言。只想隔离上下文时，单独开启 `thread_sessions` 即可，历史条数保持 `0`。
 
-| 功能范围 | 所需 Slack 权限 / 条件 | 说明 |
+JSON 文件列出了全部 13 项插件设置，可在面板中对照填写。手动部署时，将所需字段合并到 `data/config/astrbot_plugin_better_slack_config.json` 后重载插件。YAML 文件用于 Slack App，令牌只填在 AstrBot 的 Slack 机器人设置中。
+
+## 连接 Slack
+
+### 新建应用
+
+1. 打开 [Slack Apps](https://api.slack.com/apps)，选择 **Create New App → From a manifest**，选择工作区，切换到 YAML，粘贴上表中一份 [Manifest](https://docs.slack.dev/reference/app-manifest/) 的完整内容并创建。两份模板都使用 [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)。
+2. 在 **Basic Information → App-Level Tokens** 创建带 [`connections:write`](https://docs.slack.dev/reference/scopes/connections.write/) 的应用级令牌（`xapp-…`）。在 **OAuth & Permissions** 安装到工作区，复制 **Bot User OAuth Token**（`xoxb-…`）。
+3. 在 AstrBot 的 **机器人** 页面添加 Slack，连接模式选 `socket`。`bot_token` 填 `xoxb-…`，`app_token` 填 `xapp-…`。保存并启用，邀请机器人加入目标频道。
+4. 如果使用 B，请在插件配置中同步开启对应功能。Slack 授权与插件开关各自独立。
+
+**使用 Webhook** 时，关闭 Slack App 的 Socket Mode。AstrBot 连接模式选 `webhook`，填写 `bot_token` 和 `signing_secret`。将 **Event Subscriptions** 与 **Interactivity & Shortcuts** 的 Request URL 指向同一公网 HTTPS 回调地址。统一 Webhook 模式使用 AstrBot 提供的 URL，独立部署的默认路径为 `/astrbot-slack-webhook/callback`。
+
+### 已有应用
+
+保留现有 Manifest，按功能合并 **OAuth & Permissions → Bot Token Scopes** 和 **Event Subscriptions → Subscribe to bot events**。新增权限后将应用重新安装到工作区。
+
+| 功能 | Bot Token Scopes | Bot Events |
 | --- | --- | --- |
-| 原生 Markdown、智能分片、频道原地流式、事件去重 | 标准机器人权限（`chat:write` 等） | **Slack 免费版（Free）工作区即可使用**，不要求付费套餐 |
-| 线程原生流式输出 | Slack Agents & AI Apps + `chat:write` + 线程回复 | 不支持时自动记忆并改用原地编辑消息，避免重复报错 |
-| 原生任务进度卡片 | 工作区支持 `plan` 任务卡片 + 线程回复 | 被工作区拒绝时自动改为原地更新文本清单 |
+| A · 频道提及和发消息 | `app_mentions:read`、`chat:write`、`channels:read`、`groups:read`、`users:read` | `app_mention` |
+| A · 私信和文件 | `im:read`、`im:history`、`im:write`、`files:read`、`files:write` | `message.im` |
+| B · 公开频道追问和快捷命令 | `channels:history` | [`message.channels`](https://docs.slack.dev/reference/events/message.channels/) |
+| B · 私有频道追问和快捷命令 | `groups:history` | [`message.groups`](https://docs.slack.dev/reference/events/message.groups/) |
+| B · 👀 和 ❌ 反馈 | [`reactions:write`](https://docs.slack.dev/reference/methods/reactions.add/) | 无需新增 |
+| B · 原生状态和停止 | [`chat:write`](https://docs.slack.dev/reference/methods/agents.sessions.setStatus/) | [`agent_session_stopped`](https://docs.slack.dev/reference/events/agent_session_stopped/) |
+| 另选 · 表情触发任务 | [`reactions:read`](https://docs.slack.dev/reference/methods/reactions.get/) 和 `users:read` | [`reaction_added`](https://docs.slack.dev/reference/events/reaction_added/) |
 
-</details>
+[历史补全](https://docs.slack.dev/reference/methods/conversations.replies/)使用对应会话的 `*:history` 权限，无需新增事件。可按实际使用的频道类型缩小授权范围。仅订阅 `app_mention` 时，Slack 不会推送普通频道追问或单独发送的 `!stats`。
 
-## 在线程里工作
+## 与内置适配器对比
 
-默认配置延续原有回复方式。想让频道里每个问题都有自己的上下文，可以先在插件设置里把 `reply_mode` 设为 `channel`，打开 `thread_sessions` 和 `thread_followups`，然后重载插件。
+对照 [AstrBot 4.30.4 的 Slack 适配器](https://github.com/AstrBotDevs/AstrBot/tree/v4.30.4/astrbot/core/platform/sources/slack) 和[工具输出逻辑](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.4/astrbot/core/agent_output.py)。两者都支持 Socket Mode、Webhook、图片、文件、语音和按钮。其他版本的内置功能可能不同。
 
-1. 在频道里发送「@机器人 请解释这段日志」。机器人在这条消息下开启线程。
-2. 在同一线程里直接追问「给出修复步骤」。机器人只在自己发起或成功回复过的线程里免 @ 唤醒。通过定时任务发到线程的回复也算参与。提及其他用户时，插件不会自动加入。免 @ 追问中的普通单词（例如 `stop`）不会被插件当成命令。显式唤醒前缀和 @ 仍由 AstrBot 处理。参与记录按 Slack 客户端在内存保留最近 2,048 个线程。
-3. 开启 `thread_commands` 后，在独立线程中可用 `!stats` 查看用量、`!stop` 停止该会话的任务、`!reset` 清空上下文、`!new` 新开对话。`!model 2` 对应 AstrBot 的 `provider 2`。这些别名沿用内置命令权限，共享群聊的重置和新建仍要求管理员权限。
-4. 开启 `agent_status` 并订阅 [`agent_session_stopped`](https://docs.slack.dev/reference/events/agent_session_stopped/) 后，发起人还可点击原生停止按钮。插件仅向该用户在当前线程的运行回合请求停止。未订阅时 Slack 只显示处理状态。
-
-### 会话范围与历史
-
-- 按线程隔离会改变 AstrBot 会话 ID。频道使用 `C123~1712345678.123456`，按用户隔离的频道使用 `U123_C123~1712345678.123456`，私信使用 `U123_D123~1712345678.123456`。首问、追问和按会话 ID 延迟发送都指向同一线程。已有会话不会被迁移或清空。
-- 如果原会话有专属覆盖设置，或新 ID 会切换配置文件，插件保留原会话，跳过该线程的隔离、历史补全和快捷命令。免 @ 追问和表情任务仍按原会话的配置和权限执行。需要隔离时，配置路由请同时覆盖原 ID 和线程 ID，例如 `work:GroupMessage:C123` 和 `work:GroupMessage:C123~*`。频道白名单可使用频道 ID，按完整会话 ID 匹配的白名单需包含目标线程。停用插件前请调整使用线程 ID 的定时任务。
-- `thread_history_limit` 大于 0 时，仅在首次进入已有线程且 AstrBot 尚无上下文时调用一次 [`conversations.replies`](https://docs.slack.dev/reference/methods/conversations.replies/)。只读取首个返回页中早于本次请求的文字，每条最多 1,000 字符。作者 ID 和原文作为用户引用发送给模型，可能包含其他参与者发言。读取失败时照常回答当前问题。
-- 插件为每个独立会话保存一个历史补全标记，不在标记中保存消息正文。首次请求已有上下文或成功执行了 `reset`、`new` 时也会记录。重载插件或重启 AstrBot 后，该会话不会重新导入旧消息。
-
-### 表情任务与数据展示
-
-在 `reaction_triggers` 中每行填一条规则，例如 `memo=请把这条回复整理成三项待办`。有人给本机器人发送的文字回复添加 📝 后，插件以点表情的用户身份，把任务和引用内容送回原线程。机器人自己的表情和其他机器人的操作会被忽略。白名单、权限及模型唤醒前缀继续生效。
-
-打开 `native_data_blocks` 后，粘贴的 Slack 表格会按行列转成文本。可以要求「把本周每天的请求数画成柱状图」。支持工具调用的模型可通过 `slack_send_data` 在当前对话发送[可排序表格](https://docs.slack.dev/reference/block-kit/blocks/data-table-block/)或[柱状图、折线图、面积图和饼图](https://docs.slack.dev/reference/block-kit/blocks/data-visualization-block/)。Slack 明确拒绝渲染时自动发送文字版。普通 Markdown 保持原样。
-
-### 新功能所需的 Slack App 配置
-
-| 功能 | Bot Token 权限 | Bot Events |
+| 场景 | AstrBot 4.30.4 | Better Slack |
 | --- | --- | --- |
-| 频道免 @ 追问 | `channels:history` 或 `groups:history` | 按需订阅 [`message.channels`](https://docs.slack.dev/reference/events/message.channels/) 或 [`message.groups`](https://docs.slack.dev/reference/events/message.groups/) |
-| 历史补全 | 按会话类型授予 `channels:history`、`groups:history`、`im:history` 或 `mpim:history` | 无额外事件 |
-| 👀 和 ❌ 反馈 | [`reactions:write`](https://docs.slack.dev/reference/methods/reactions.add/) | 无额外事件 |
-| 表情触发任务 | [`reactions:read`](https://docs.slack.dev/reference/methods/reactions.get/) 和 `users:read` | [`reaction_added`](https://docs.slack.dev/reference/events/reaction_added/) |
-| 原生状态与停止 | [`chat:write`](https://docs.slack.dev/reference/methods/agents.sessions.setStatus/) | `agent_session_stopped` |
-
-按需授权，新增权限后在工作区重新安装 Slack App。仅订阅 `app_mention` 无法接收普通频道追问。
-
-## 原生 Markdown 与智能分片
-
-- **所见即所得排版**：使用 Slack 原生 Markdown 格式发送内容，保留嵌套无序/有序列表、引用块、行内代码、链接以及 `<@U...>` 用户提及。
-- **围栏感知拆分**：当单次回复或长代码超过 12,000 字符上限时，会在段落和换行边界自动分页；若代码围栏被拆跨多条消息，上一条会自动补全闭合，下一条保留语言标识与缩进重新开启。
-- **混合图文与精准兜底**：图片与文字按原本出现顺序交错发送；仅在 Slack 因内容渲染为空而拒收某片段时对该片段降级纯文本，网络超时等状态不明的失败**不会盲目重发**，防止重复刷屏。
-
-## 渐进式流式回复
-
-- **线程原生流式 + 频道原地编辑**：在线程内优先启用 Slack 原生流式回复，内容随生成实时追加；在频道顶层回复或未开启流式权限的工作区中，平滑使用发帖后原地编辑呈现一致效果。
-- **停顿刷新与顺序保证**：生成暂时停顿（例如等待工具调用结果）时按 1.5 秒节流刷新；当工具主动向用户发图或发送消息时，会先锁住并封口当前文本流、保持原线程上下文，再发送附件并继续后续内容，保证线程不跑偏、图文不乱序。
-
-## 任务进度卡片
-
-- 卡片展示工具名称、已结束数、总数和耗时。连续调用相同工具时合并显示次数和累计执行时间，失败后下一次调用另起一行。卡片不展示参数或执行结果。
-- **正文优先，绝不阻塞回答**：
-  - 每次进度更新均有 3 秒独立超时保护；遇到限流或网络抖动会自动合并或跳过更新，**绝不卡住工具执行或吞掉最终正答**；
-  - 若长时间运行导致原生流过期，会自动续期一次；生成中途取消或异常终止时，未确认任务会被封口标注为 `（状态未确认）`；
-  - 文本进度降级模式下工具超过 8 项时会自动折叠早期完成计数，保持界面简洁。
-
-## 事件去重与工具报错
-
-- **Webhook 与 Socket Mode 统一去重**：对 Slack 投递事件自动缓存近期与处理中的事件编号（最多保留 10,000 条、10 分钟有效期）。
-  - 同一事件仍在处理中遇到 Slack 重试时，Webhook 会返回 HTTP `503` 让 Slack 保留安全重试机会，既不漏消息也不并发双回复；
-  - 若消息解析、入队失败或任务取消，会立即解除占位，后续重试可正常处理。
-- **结构化工具报错**：仅在 Slack 消息触发的工具调用中，修正直接发图失败、直接发送工具（`send_message_to_user`）以及常用内置计算机工具（Shell、Python、文件读写）失败时仅返回普通文本或误填成功占位语的问题，让模型与进度卡片都能真实识别失败。
+| 排版与长代码 | 使用 Slack `mrkdwn` 文本块。 | 使用原生 Markdown，按段落和换行拆分，每片最多 12,000 字符，跨片续接代码围栏。 |
+| 回复位置 | 发送到会话，普通回复不带线程时间戳。 | 跟随已有线程，可自动开线程。工具直发和附件沿用当前回复位置。 |
+| 会话与唤醒 | 由 AstrBot 的平台、用户隔离和唤醒规则决定。 | 可按线程隔离，支持免 @ 追问、历史补全和 `!` 命令。 |
+| 流式输出 | 根据策略整段或分段发送。 | 线程优先走原生流，顶层回复或原生流不可用时原地更新。 |
+| 工具进度 | 可显示工具名和结果摘要。 | 在线程中显示任务卡片，包含进度、耗时和失败状态。 |
+| 表格与图表 | 通过普通消息展示结果。 | 读取表格，为当前 Slack 请求提供可排序表格和四类图表工具。 |
+| 处理反馈 | 使用 AstrBot 的常规消息与命令。 | 可开启表情反馈、原生处理状态、停止按钮和表情任务。 |
+| 重复投递 | 没有跨提及与频道消息的统一去重。 | 按事件 ID 去重，同一条消息的 `app_mention` 和 `message` 只处理一次。 |
+| 工具失败 | 部分失败以普通文本返回。 | 标记直接发图、发送消息和常用内置工具的失败，供模型及进度卡片识别。 |
 
 ## 插件设置
 
-| 配置项 | 默认值 | 说明 |
+| 键名 | 新安装默认值 | 使用说明 |
 | --- | --- | --- |
-| `enable_progressive_streaming` | `true` | 开启 Slack 原生 Markdown 渲染、12,000 字符智能分片与渐进式流式回复。 |
-| `native_task_cards` | `false` | 在 Slack 线程回复中展示工具执行进度卡片（受限工作区自动降级文本清单）。 |
-| `enable_event_dedup` | `true` | 对 Webhook 与 Socket Mode 收到的重复 Slack 事件进行去重。 |
-| `enable_structured_tool_errors` | `true` | 将工具直接发消息失败及常见内置工具报错转为结构化失败结果。 |
-| `reply_mode` | `follow` | `follow` 跟随已有线程，`channel` 在频道自动开线程，`always` 在频道和私信都开线程。 |
-| `thread_sessions` | `false` | 每个线程独立管理对话和任务，保留按用户隔离的设置。 |
-| `thread_followups` | `false` | 在参与过的频道线程里免 @ 追问。 |
-| `thread_commands` | `false` | 在独立线程中启用 `!` 命令别名。 |
-| `thread_history_limit` | `0` | 在独立线程中补充 0–20 条历史，0 表示关闭。 |
-| `ack_reaction` | `false` | Agent 开始时加 👀，首次回复或结束时移除，失败时加 ❌。 |
-| `agent_status` | `false` | 使用 Slack 原生线程处理状态与停止事件。 |
-| `reaction_triggers` | `[]` | 表情名与任务的映射，每行一条。 |
-| `native_data_blocks` | `false` | 读取 Slack 表格，提供当前对话专用的数据展示工具。 |
+| `enable_progressive_streaming` | `true` | 启用原生 Markdown、长消息分片和渐进式回复。流式输出另受 AstrBot 配置控制。 |
+| `native_task_cards` | `true` | 在线程流式回复中显示工具进度。原生卡片不可用时显示文本清单。 |
+| `enable_event_dedup` | `true` | 对 Socket Mode 和 Webhook 的重复事件去重。 |
+| `enable_structured_tool_errors` | `true` | 为 Slack 请求标记工具错误。 |
+| `reply_mode` | `channel` | `channel` 在频道自动开线程，`follow` 仅跟随已有线程，`always` 在频道和私信都开线程。 |
+| `thread_sessions` | `false` | 按线程隔离对话和任务，保留平台按用户隔离的规则。 |
+| `thread_followups` | `false` | 在机器人发起或已经成功回复的频道线程里免 @ 追问。 |
+| `thread_commands` | `true` | 只在开启 `thread_sessions` 的独立线程内识别快捷命令。 |
+| `thread_history_limit` | `0` | 独立线程首次引用的历史条数，取值 0–20。0 关闭。 |
+| `ack_reaction` | `false` | 开始处理时加 👀，首次回复或结束时移除，失败时加 ❌。 |
+| `agent_status` | `false` | 在线程中显示原生处理状态。订阅停止事件后，发起人可停止自己的任务。 |
+| `native_data_blocks` | `true` | 将收到的 Slack 表格转成文本，并提供 `slack_send_data` 工具。 |
+| `reaction_triggers` | `[]` | 每行一个 `表情名=任务`，留空时不触发。 |
 
-> 修改设置后，在 AstrBot 插件管理页重载插件即可生效。
+### 在线程里工作
+
+使用方案 B，在频道里发「@AstrBot 帮我分析这段日志」，收到回复后在同一线程追问「给出修复步骤」。普通的 `stop` 会作为聊天内容，`!stop` 才是快捷命令。显式唤醒前缀和 @ 仍由 AstrBot 处理。只提及其他用户时，机器人不会自动加入。
+
+- **快捷命令**　`!stats` 查看用量，`!stop` 停止当前会话任务，`!reset` 清空上下文，`!new` 新建对话，`!model 2` 对应 `provider 2`。沿用内置命令权限，共享群聊的重置和新建仍需管理员权限。
+- **表情任务**　在 `reaction_triggers` 添加 `memo=请把这条回复整理成三项待办`。用户给机器人自己的文字回复加 📝 后，插件以该用户的身份将任务和引用送回原线程，忽略机器人操作。白名单与权限规则继续生效。
+- **数据展示**　模型可发送[可排序表格](https://docs.slack.dev/reference/block-kit/blocks/data-table-block/)和[柱状图、折线图、面积图或饼图](https://docs.slack.dev/reference/block-kit/blocks/data-visualization-block/)。Slack 明确拒绝数据块格式时改发文字。普通 Markdown 表格不会自动转图。
+
+<details>
+<summary>会话 ID、配置路由与历史记录</summary>
+
+- `reply_mode` 控制回复位置。开启 `thread_sessions` 才会生成新会话 ID。频道示例为 `C123~1712345678.123456`，按用户隔离的频道为 `U123_C123~1712345678.123456`，私信线程为 `U123_D123~1712345678.123456`。原会话不会被迁移或删除。
+- 原会话有专属覆盖设置或线程 ID 会切换配置文件时，插件保留原会话并跳过隔离、历史补全与快捷命令。免 @ 追问和表情任务继续使用原会话规则。配置映射可同时覆盖 `work:GroupMessage:C123` 和 `work:GroupMessage:C123~*`。按完整 ID 匹配的白名单也要包含目标线程。停用前请调整指向线程 ID 的定时任务。
+- 每个 Slack 客户端在内存中记录最近 2,048 个已参与的频道线程。定时任务成功发送到线程也算参与。重启后可再次 @ 机器人。
+- 首次请求已有 AstrBot 上下文时会跳过历史补全。否则只引用已有线程首个返回页中早于当前请求的文字，每条最多 1,000 字符。读取失败仍会回答。插件为独立会话持久保存一个不含正文的标记，重载、重启、重置或新建对话后不会再次导入旧消息。
+
+</details>
 
 ## 常见问题
 
-### 热安装、改配置或卸载后需要重启 AstrBot 吗？
+**开了卡片，为什么没看到？** 确认当前回复在线程中、模型实际调用了工具，并检查[快速开始](#快速开始)的两个 AstrBot 开关。插件的 `native_task_cards` 和 Slack 平台的 `slack_native_task_cards` 任一开启即可。彻底关闭时请同时关掉两处。
 
-不需要。插件加载时会自动升级已经在运行的 Slack 机器人实例；停用或卸载后会撤回注入的钩子并恢复官方原有行为。
+原生卡片不可用时，插件会原地更新一条文本清单。下面是用模拟工具调用生成的回退示例。
 
-### 为什么免费工作区也能用流式回复？
+```text
+AstrBot 工具进度 · 1/2 · 1.2s
+• 检索知识库 · 0.8s：已完成
+• 发送表格或图表：进行中
+```
 
-Slack 仅对线程原生流式和原生卡片有工作区特性限制；在免费工作区或频道顶层回复中，Better Slack 会自动切换为标准发帖加原地编辑方案，依然可以流畅渐进输出与原生 Markdown 排版。
+连续成功调用相同工具时，卡片合并次数与耗时，工具参数和结果不写进卡片。单次进度请求的超时为 3 秒，文本清单保留最近 8 项并汇总更早的进度。
 
-### 可以与包含核心 Bug 修复的 AstrBot 版本共存吗？
+**为什么只有处理指示器？** 检查 `agent_status` 和 `agent_session_stopped` 订阅。未订阅时 Slack 只显示加载状态。原生停止按钮只停止发起人在当前线程的请求。
 
-可以。插件内的结构化报错处理具备幂等检查，遇到上游已经自带同类修复时不会重复上报报错块。
+**Webhook 重试时为什么返回 503？** 同一事件仍在处理时，插件用 503 让 Slack 稍后重试。入队失败或取消会释放占位。已处理事件最多保留 10,000 条，10 分钟后过期。
 
-## 安全、说明与开发文档
-
-- **隐私与日志**：流式恢复与进度卡片的异常日志仅记录脱敏状态原因，不记录消息正文或凭据。
-- **协议与兼容**：基于 [AGPL-3.0](LICENSE) 协议开源；仅增强行为，卸载即复原。
-- **开发与架构**：模块说明、Hook 生命周期机制、测试运行与发版流程见 [开发指南](https://github.com/wcqqq1214/astrbot_plugin_better_slack/blob/main/docs/development.md)。
+[更新日志](CHANGELOG.md) · [开发与测试](https://github.com/wcqqq1214/astrbot_plugin_better_slack/blob/main/docs/development.md) · [AGPL-3.0](LICENSE)

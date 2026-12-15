@@ -37,15 +37,7 @@ def better_slack_plugin():
     from astrbot_plugin_better_slack.main import BetterSlackPlugin
 
     context = SimpleNamespace(platform_manager=SimpleNamespace(platform_insts=[]))
-    plugin = BetterSlackPlugin(
-        context,
-        config={
-            "enable_progressive_streaming": True,
-            "native_task_cards": False,
-            "enable_event_dedup": True,
-            "enable_structured_tool_errors": True,
-        },
-    )
+    plugin = BetterSlackPlugin(context, config={})
     yield plugin
     from astrbot_plugin_better_slack.src import runtime
 

@@ -1,7 +1,7 @@
 [project]
 name = "astrbot-plugin-better-slack"
 version = "1.0.0"
-description = "AstrBot plugin: enhance Slack with native Markdown rendering, progressive streaming, opt-in task progress cards, and event deduplication"
+description = "Slack threads, streaming replies, task progress, tables and charts for AstrBot"
 readme = "README.md"
 license = { text = "AGPL-3.0" }
 requires-python = ">=3.12"

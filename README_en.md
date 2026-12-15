@@ -1,7 +1,7 @@
 <h1 align="center">Better Slack</h1>
 
 <p align="center">
-  Give each Slack thread its own AstrBot conversation, stream replies, track tool progress and share native tables and charts.
+  Reply in Slack threads, stream answers, show tool progress and share tables and charts from AstrBot.
 </p>
 
 <p align="center">
@@ -21,156 +21,136 @@
 </p>
 
 <p align="center">
-  <a href="#before-vs-after">Before vs After</a> ·
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#native-markdown-and-smart-splitting">Markdown</a> ·
-  <a href="#progressive-streaming">Streaming</a> ·
-  <a href="#task-progress-cards">Task Cards</a> ·
-  <a href="#event-deduplication-and-tool-errors">Dedup & Errors</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#choose-a-setup">Choose a setup</a> ·
+  <a href="#connect-slack">Connect Slack</a> ·
+  <a href="#adapter-comparison">Comparison</a> ·
   <a href="#plugin-settings">Settings</a> ·
-  <a href="#faq">FAQ</a>
+  <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
----
-
-Supports both **Socket Mode** and **Webhook Mode**, and requires **AstrBot 4.30.0+**. Changes apply live without modifying AstrBot core files and revert cleanly when disabled or uninstalled.
-
-## Before vs After
-
-| Area | Built-in Slack Adapter | Better Slack |
-| --- | --- | --- |
-| **Markdown formatting** | Plain `mrkdwn` sections; headings and nested lists lose structure | Native Markdown blocks preserving nested lists, quotes, links, and `@` mentions |
-| **Long replies & code fences** | Fails block validation or truncates long replies | Splits at paragraph/line boundaries under 12,000 chars and reopens split code fences |
-| **Reply delivery** | Waits until generation finishes before posting | Native streaming inside threads; automatic in-place edits in channels and fallback workspaces |
-| **Tool progress** | No status updates during multi-step tool execution | Optional live task progress cards with compact text checklist fallback |
-| **Duplicate deliveries** | 3-second webhook retries or concurrent events trigger double replies | Unified event deduplication across Webhook and Socket Mode with retry-safe unlock on failure |
-| **Tool error reporting** | Failed image sends or built-in tool errors look like plain strings | Structured error flags ensure both the model and progress cards see real failures |
+Better Slack extends the Slack adapter built into AstrBot. It supports **Socket Mode** and **webhooks** on AstrBot 4.30.0+ with Python 3.12+. Enabling the plugin updates running Slack instances. Disabling or uninstalling it restores the built-in behavior. No AstrBot source changes are required.
 
 ## Quick start
 
-### Installation
+Already using Slack with AstrBot? Start here. For a new bot, [connect Slack](#connect-slack) first.
 
-1. Install this repository from **Plugins → Install Plugin** in AstrBot WebUI, or place it under `data/plugins/astrbot_plugin_better_slack`.
-2. Enable the plugin—**no AstrBot restart needed**. Already-running Slack adapters upgrade immediately.
-3. For progressive replies, verify that **Streaming Response (`streaming_response`)** is enabled in AstrBot's conversation settings.
+1. In the AstrBot WebUI, open **Extensions → Installed → Install Plugin (+)**. Enter `https://github.com/wcqqq1214/astrbot_plugin_better_slack` or upload the release ZIP. Enable Better Slack.
+2. Go to **Extensions → Installed → Better Slack → Configure** to change the plugin settings. Saving reloads the plugin automatically. If your profile restricts the plugins it uses, add Better Slack to its list.
+3. Under **Config**, select the profile used by Slack. Search for **Streaming Output** (`streaming_response`) and turn it on for live replies. With the built-in AstrBot agent, also enable **Show Tool Call Information** (`show_tool_use_status`) for progress in streaming threads. AstrBot 4.30.4 defaults both settings to off. Use a dedicated Slack profile to keep these changes local to Slack.
+4. Invite the bot to a channel and ask “@AstrBot Plot requests by day as a bar chart. Mon 12, Tue 9, Wed 18.” The reply opens a thread under the question. A model with tool support can send the chart using `slack_send_data`. Direct messages stay at the top level by default.
 
-### Enabling task progress cards (optional)
+> [!IMPORTANT]
+> **Upgrading** preserves saved values and fills in missing keys. If you used the 1.0.0 defaults, `native_task_cards` stays off and the new `reply_mode` starts at `channel`. Choose `follow` to keep top-level channel replies. If you already saved all 13 settings on a development build, they stay as saved. Compare them with the [new defaults](examples/default.json) to adopt the full setup.
 
-Task progress cards are off by default and appear inside threaded streaming replies. Enable them in either place:
+## Choose a setup
 
-- **Plugin settings (recommended)**: turn on **Enable Slack task progress cards (`native_task_cards`)** and reload the plugin; or
-- **Slack platform settings**: enable **Slack task progress cards**.
+| Setup | Best for | Plugin settings | Slack app manifest |
+| --- | --- | --- | --- |
+| **A · Default** | Shared channels. Mention the bot to get a threaded reply in the existing AstrBot session. | [default.json](examples/default.json) | [slack-default.yaml](examples/slack-default.yaml) |
+| **B · Personal agent** | A conversation per thread, follow-ups without a mention, quoted history, activity feedback and a Stop button. | [agent.json](examples/agent.json) | [slack-agent.yaml](examples/slack-agent.yaml) |
 
-> [!NOTE]
-> Workspaces that support Slack native task cards display collapsible progress cards; otherwise Better Slack updates one compact text progress message in place without delaying the reply.
+**To switch from A to B**, turn on `thread_sessions`, `thread_followups`, `ack_reaction` and `agent_status`, set `thread_history_limit` to `10` and add the Slack scopes and events below. Neither setup assigns tasks to reactions.
 
-<details>
-<summary>Slack App scopes and workspace compatibility</summary>
+Setup B receives ordinary messages in channels the bot has joined. When the bot first joins an existing discussion, it can send the model up to 10 prior messages with author IDs, including messages written by other people. For separate conversations alone, turn on `thread_sessions` and leave the history limit at `0`.
 
-| Feature set | Required Slack scopes / conditions | Notes |
+The JSON files list all 13 plugin settings. Use them as a reference in the WebUI or merge the desired fields into `data/config/astrbot_plugin_better_slack_config.json` and reload the plugin. Use the YAML files in Slack. Enter tokens only in AstrBot’s Slack bot settings.
+
+## Connect Slack
+
+### Create a new app
+
+1. In [Slack Apps](https://api.slack.com/apps), select **Create New App → From a manifest** and choose a workspace. Switch to YAML and paste one complete [manifest](https://docs.slack.dev/reference/app-manifest/) from the table above. Both templates use [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/).
+2. Under **Basic Information → App-Level Tokens**, generate an app-level token (`xapp-…`) with [`connections:write`](https://docs.slack.dev/reference/scopes/connections.write/). Under **OAuth & Permissions**, install the app to your workspace and copy the **Bot User OAuth Token** (`xoxb-…`).
+3. Add a Slack bot in AstrBot. Choose `socket` mode and enter `xoxb-…` as `bot_token` and `xapp-…` as `app_token`. Save and enable the bot, then invite it to the target channel.
+4. For B, enable the corresponding plugin settings as well. Slack permissions and plugin options are configured separately.
+
+**For webhooks**, turn off Socket Mode in Slack. Set AstrBot to `webhook` mode and enter `bot_token` and `signing_secret`. Use the same public HTTPS callback URL for **Event Subscriptions** and **Interactivity & Shortcuts**. Use the URL provided by AstrBot for unified webhooks. The standalone server defaults to `/astrbot-slack-webhook/callback`.
+
+### Extend an existing app
+
+Preserve your app’s existing manifest. Add only the required entries under **OAuth & Permissions → Bot Token Scopes** and **Event Subscriptions → Subscribe to bot events**. Reinstall the app to the workspace after adding scopes.
+
+| Feature | Bot Token Scopes | Bot Events |
 | --- | --- | --- |
-| Native Markdown, splitting, channel edit streaming, dedup | Standard bot scopes (`chat:write`, etc.) | **Works on Slack Free workspaces out of the box**; no paid Slack plan required |
-| Native thread streaming | Slack Agents & AI Apps + `chat:write` + thread reply | Automatically caches unsupported workspaces and switches to in-place message edits |
-| Native task progress cards | Workspace support for `plan` task cards + thread reply | Automatically falls back to one in-place text checklist when declined |
+| A · Mentions and posting | `app_mentions:read`, `chat:write`, `channels:read`, `groups:read`, `users:read` | `app_mention` |
+| A · Direct messages and files | `im:read`, `im:history`, `im:write`, `files:read`, `files:write` | `message.im` |
+| B · Public channel follow-ups and commands | `channels:history` | [`message.channels`](https://docs.slack.dev/reference/events/message.channels/) |
+| B · Private channel follow-ups and commands | `groups:history` | [`message.groups`](https://docs.slack.dev/reference/events/message.groups/) |
+| B · 👀 and ❌ feedback | [`reactions:write`](https://docs.slack.dev/reference/methods/reactions.add/) | No extra event |
+| B · Native status and Stop | [`chat:write`](https://docs.slack.dev/reference/methods/agents.sessions.setStatus/) | [`agent_session_stopped`](https://docs.slack.dev/reference/events/agent_session_stopped/) |
+| Optional · Reaction tasks | [`reactions:read`](https://docs.slack.dev/reference/methods/reactions.get/) and `users:read` | [`reaction_added`](https://docs.slack.dev/reference/events/reaction_added/) |
 
-</details>
+[Thread history](https://docs.slack.dev/reference/methods/conversations.replies/) uses the `*:history` scope for the conversation type and needs no extra event. Limit the scopes to the channel types you use. A subscription to `app_mention` alone misses ordinary channel replies and standalone commands such as `!stats`.
 
-## Working in threads
+## Adapter comparison
 
-The defaults preserve existing reply behavior. To give each channel question its own conversation, set `reply_mode` to `channel`, enable `thread_sessions` and `thread_followups`, then reload the plugin.
+The baseline is the [Slack adapter in AstrBot 4.30.4](https://github.com/AstrBotDevs/AstrBot/tree/v4.30.4/astrbot/core/platform/sources/slack) and its [agent output handling](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.4/astrbot/core/agent_output.py). Both support Socket Mode, webhooks, images, files, audio and buttons. Features may differ in other AstrBot versions.
 
-1. Mention the bot in a channel and ask it to explain a log. It starts a thread under your question.
-2. Reply with “Show me the fix” in that thread. Follow-ups wake the bot in threads it started or successfully replied to. Scheduled replies in that thread count as participation. A message addressed to someone else does not trigger an automatic follow-up. The plugin treats a bare word such as `stop` as conversation. AstrBot still handles configured wake prefixes and explicit mentions. Each Slack client remembers up to 2,048 recently active threads in memory.
-3. Enable `thread_commands` to use `!stats`, `!stop`, `!reset` and `!new` in isolated threads. They show usage, stop the session's work, clear context and start a new conversation respectively. `!model 2` maps to AstrBot's `provider 2`. Built-in permissions still apply. Resetting or replacing a shared group conversation requires an administrator.
-4. Enable `agent_status` and subscribe to [`agent_session_stopped`](https://docs.slack.dev/reference/events/agent_session_stopped/) to use Slack's Stop button. Only the initiating user's running turn in that thread receives the stop request. Without the subscription, Slack displays a loading indicator.
-
-### Session scope and history
-
-- Thread isolation changes AstrBot session IDs. Examples are `C123~1712345678.123456` for a channel, `U123_C123~1712345678.123456` for a per-user channel session and `U123_D123~1712345678.123456` for a DM. Initial questions, follow-ups and delayed messages sent by session ID resolve to the same thread. Existing conversations are retained.
-- If the parent has session overrides or the new ID would select a different profile, the plugin keeps the original session and skips isolation, history and command aliases. Follow-ups and reaction tasks still use the parent session’s settings and permissions. To isolate a channel with a custom profile, route both `work:GroupMessage:C123` and `work:GroupMessage:C123~*` to it. Allowlist the channel ID or add individual thread origins if using exact session allowlists. Update scheduled jobs targeting thread IDs before uninstalling.
-- A positive `thread_history_limit` requests one page of [`conversations.replies`](https://docs.slack.dev/reference/methods/conversations.replies/) when entering an existing thread with no AstrBot context. Only earlier messages are quoted, with up to 1,000 characters each. This sends author IDs and text, potentially including other participants' messages, to the model as quoted user content. Missing access leaves the current request intact.
-- The plugin stores a history flag per isolated session without storing message text in the flag. A first request with existing context and a successful `reset` or `new` command also set this flag. Reloading the plugin or restarting AstrBot will not reimport earlier messages for that session.
-
-### Reaction tasks and data
-
-Add one rule per entry to `reaction_triggers`, such as `memo=Turn this reply into three action items`. When a person adds 📝 to the bot's text reply, the task and quoted reply enter the original thread as a request from that person. Bot reactions are ignored. Normal allowlists, permissions and provider wake prefixes still apply.
-
-Enable `native_data_blocks` to read pasted Slack tables as tab-separated rows. Ask a tool-capable model to “Plot this week's daily requests as a bar chart.” The `slack_send_data` tool can send a [sortable table](https://docs.slack.dev/reference/block-kit/blocks/data-table-block/) or a [bar, line, area or pie chart](https://docs.slack.dev/reference/block-kit/blocks/data-visualization-block/) to the current conversation. Explicit block rejections fall back to text. Regular Markdown stays intact.
-
-### Slack App configuration for optional features
-
-| Feature | Bot token scopes | Bot events |
+| Area | AstrBot 4.30.4 | Better Slack |
 | --- | --- | --- |
-| Channel follow-ups | `channels:history` or `groups:history` | [`message.channels`](https://docs.slack.dev/reference/events/message.channels/) or [`message.groups`](https://docs.slack.dev/reference/events/message.groups/) |
-| Thread history | `channels:history`, `groups:history`, `im:history` or `mpim:history` for the target conversation | No additional events |
-| 👀 and ❌ feedback | [`reactions:write`](https://docs.slack.dev/reference/methods/reactions.add/) | No additional events |
-| Reaction tasks | [`reactions:read`](https://docs.slack.dev/reference/methods/reactions.get/) and `users:read` | [`reaction_added`](https://docs.slack.dev/reference/events/reaction_added/) |
-| Native status and Stop | [`chat:write`](https://docs.slack.dev/reference/methods/agents.sessions.setStatus/) | `agent_session_stopped` |
-
-Grant only the scopes you use and reinstall the Slack App after adding scopes. Subscribing solely to `app_mention` misses ordinary channel follow-ups.
-
-## Native Markdown and smart splitting
-
-- **Faithful formatting**: Sends responses with native Slack Markdown formatting, preserving nested bullet and numbered lists, blockquotes, inline code, links, and user mentions.
-- **Fence-safe 12,000-character splitting**: Splits oversized answers and code blocks along paragraph or line breaks under Slack's 12,000-character limit. When a fenced code block spans messages, it closes cleanly at the end of one chunk and reopens with its language tag and indentation intact in the next.
-- **Mixed media & safe fallbacks**: Interleaves text and images in their original component order. Only chunks rejected as empty rendered text (`no_text`) fall back to plain text; network timeouts or ambiguous failures are never blindly resent.
-
-## Progressive streaming
-
-- **Native thread streams + channel edits**: Streams chunks natively inside Slack threads and switches seamlessly to posting and updating one Markdown message in place for top-level channel messages or workspaces without native streaming.
-- **Idle flushes & ordering guarantees**: Flushes paused generation every 1.5 seconds (such as while waiting on a tool call). Before a tool posts media or direct messages, Better Slack seals the active text stream, preserves thread routing, and starts a clean segment afterward so messages never appear out of order or leak into the main channel.
-
-## Task progress cards
-
-- Cards show tool names, settled and total counts, and elapsed time. Consecutive calls to the same tool share a row with a count and cumulative duration. A failure stays visible when the next call starts. Arguments and results stay out of progress cards.
-- **Answer delivery always comes first**:
-  - Each progress API call has an isolated 3-second timeout with retries disabled; rate limits or transient timeouts are coalesced or skipped and never block tools or suppress final answers;
-  - Expired streams renew automatically once; cancelled or interrupted runs seal unfinished items clearly (`（状态未确认）`);
-  - In text fallback mode, older completed items collapse into summary counts once more than 8 tools run.
-
-## Event deduplication and tool errors
-
-- **Unified Webhook & Socket Mode dedup**: Tracks in-flight and recently handled Slack event IDs (up to 10,000 entries, 10-minute retention).
-  - Duplicate webhook deliveries arriving while an event is still processing return HTTP `503` so Slack safely retries instead of dropping or duplicating replies;
-  - Failed conversions, queue errors, or cancellations release the pending lock immediately so retries can succeed.
-- **Structured tool errors**: For tools invoked by Slack messages, marks failed direct message/image sends, `send_message_to_user` failures, and built-in computer tool failures (Shell, Python, file tools) as real tool execution errors so neither the model nor progress cards mistake a failure for success.
+| Formatting and long code | Slack `mrkdwn` text blocks. | Native Markdown split at paragraph and line boundaries, with up to 12,000 characters per part and code fences carried across parts. |
+| Reply destination | Ordinary replies go to the conversation without a thread timestamp. | Follows threads and can start new ones. Attachments and direct tool sends follow the reply destination. |
+| Sessions and wake rules | AstrBot platform, user isolation and wake settings. | Optional per-thread sessions, follow-ups without mentions, quoted history and `!` commands. |
+| Streaming | Buffered or segmented output, depending on policy. | Native thread streams and in-place updates for top-level replies or unavailable streams. |
+| Tool progress | Optional tool names and result previews. | Thread progress cards with counts, elapsed time and failure status. |
+| Tables and charts | Regular messages. | Table input and a Slack-only tool for sortable tables and four chart types. |
+| Agent feedback | Standard AstrBot messages and commands. | Optional reactions, native activity status, Stop and reaction tasks. |
+| Duplicate delivery | No shared deduplication across mentions and channel messages. | Deduplicates event IDs and handles `app_mention` and `message` for the same post once. |
+| Tool failures | Some failures arrive as ordinary text. | Marks failed direct image and message sends and common built-in tool failures for the model and task cards. |
 
 ## Plugin settings
 
-| Setting | Default | Description |
+| Key | Fresh install | Behavior |
 | --- | --- | --- |
-| `enable_progressive_streaming` | `true` | Enable Slack native Markdown rendering, 12,000-char splitting, and progressive streaming. |
-| `native_task_cards` | `false` | Show live task progress cards in threaded replies (with automatic text fallback). |
-| `enable_event_dedup` | `true` | Deduplicate Slack events across Webhook and Socket Mode deliveries. |
-| `enable_structured_tool_errors` | `true` | Report direct-send and built-in computer/message tool failures as structured errors. |
-| `reply_mode` | `follow` | Follow existing threads, start threads in channels with `channel`, or include DMs with `always`. |
-| `thread_sessions` | `false` | Isolate conversations and tasks per thread, preserving per-user isolation. |
-| `thread_followups` | `false` | Wake on replies in participating channel threads without another mention. |
-| `thread_commands` | `false` | Map `!` aliases to built-in commands in isolated threads. |
-| `thread_history_limit` | `0` | Quote 0–20 prior messages for isolated threads. Zero disables lookup. |
-| `ack_reaction` | `false` | Add 👀 while working, remove it at first reply or completion, and add ❌ on failure. |
-| `agent_status` | `false` | Use Slack's native thread processing status and Stop event. |
-| `reaction_triggers` | `[]` | Map emoji names to prompts, one entry per rule. |
-| `native_data_blocks` | `false` | Read Slack tables and offer a data tool scoped to the current conversation. |
+| `enable_progressive_streaming` | `true` | Enables Markdown, splitting and live updates. AstrBot also controls streaming. |
+| `native_task_cards` | `true` | Shows tool progress in streaming threads, with a text checklist when native cards are unavailable. |
+| `enable_event_dedup` | `true` | Deduplicates Socket Mode and webhook events. |
+| `enable_structured_tool_errors` | `true` | Marks tool failures on Slack requests. |
+| `reply_mode` | `channel` | `channel` starts threads in channels, `follow` follows existing threads only and `always` also starts threads in DMs. |
+| `thread_sessions` | `false` | Separates conversations and tasks by thread, preserving per-user isolation. |
+| `thread_followups` | `false` | Accepts follow-ups without a mention in channel threads the bot started or replied to successfully. |
+| `thread_commands` | `true` | Accepts command aliases only in isolated threads with `thread_sessions` enabled. |
+| `thread_history_limit` | `0` | Quotes up to 20 prior messages once per isolated thread session. Zero disables history. |
+| `ack_reaction` | `false` | Adds 👀 at the start, removes it on the first reply or completion, and adds ❌ on failure. |
+| `agent_status` | `false` | Displays native status in threads. Subscribe to the Stop event so the requester can stop their own task. |
+| `native_data_blocks` | `true` | Reads incoming tables as text and offers `slack_send_data`. |
+| `reaction_triggers` | `[]` | One `emoji=task` per entry. Empty disables reaction tasks. |
 
-> Reload the plugin after updating any setting.
+### Work in a thread
 
-## FAQ
+With setup B, ask “@AstrBot Analyze this log” in a channel. After the bot replies, ask “How do I fix it?” in the thread. Plain `stop` is conversation text. Use `!stop` for the command. AstrBot still handles explicit prefixes and mentions. The bot stays out of replies that mention only other people.
 
-### Do I need to restart AstrBot after installing, changing settings, or uninstalling?
+- **Commands** — `!stats` shows usage, `!stop` stops the session task, `!reset` clears context, `!new` starts a conversation and `!model 2` maps to `provider 2`. Built-in permissions apply. Shared group resets and new conversations still require an administrator.
+- **Reaction tasks** — Add `memo=Turn this reply into three action items` to `reaction_triggers`. When someone adds 📝 to the bot’s text reply, the task runs as that person with the reply quoted in the original thread. Bot reactions are ignored. Allowlists and permissions still apply.
+- **Data** — The model can send [sortable tables](https://docs.slack.dev/reference/block-kit/blocks/data-table-block/) and [bar, line, area and pie charts](https://docs.slack.dev/reference/block-kit/blocks/data-visualization-block/). An explicit block format rejection falls back to text. Markdown tables remain Markdown.
 
-No. Live Slack adapters are upgraded automatically when the plugin loads, and uninstalling or disabling the plugin restores original upstream AstrBot behavior immediately.
+<details>
+<summary>Session IDs, routing and history</summary>
 
-### Can free Slack workspaces still use progressive streaming?
+- `reply_mode` selects the destination. Enabling `thread_sessions` creates separate IDs such as `C123~1712345678.123456` for a channel, `U123_C123~1712345678.123456` for a per-user channel session and `U123_D123~1712345678.123456` for a DM thread. Existing sessions remain in place.
+- A parent session override or a change of profile for the thread ID keeps the parent session and skips isolation, history and aliases. Follow-ups and reaction tasks still follow the parent rules. Map both `work:GroupMessage:C123` and `work:GroupMessage:C123~*` to the same profile. Include target threads in allowlists that use full IDs. Update scheduled tasks targeting thread IDs before disabling the plugin.
+- Each Slack client remembers its latest 2,048 participating channel threads in memory. Successful scheduled replies count too. Mention the bot again after a restart.
+- Existing AstrBot context skips the first history lookup. Otherwise, the plugin quotes earlier text from the first page of an existing thread, up to 1,000 characters per message. A failed read leaves the current question answerable. A persistent marker per isolated session contains no message text and prevents reimport after reload, restart, reset or a new conversation.
 
-Yes. Only Slack's native thread streaming and `plan` task cards depend on workspace features; on Slack Free workspaces or top-level channels, Better Slack uses standard posting and in-place message edits with native Markdown intact.
+</details>
 
-### Can Better Slack run alongside AstrBot versions that include core bug fixes?
+## Troubleshooting
 
-Yes. Structured error reporting and turn cleanup check whether AstrBot core already handled the error block and avoid emitting duplicates.
+**Why are cards missing?** Check that the reply is streaming in a thread and the model actually called a tool. Verify both AstrBot settings in [Quick start](#quick-start). Either the plugin’s `native_task_cards` or the Slack platform’s `slack_native_task_cards` can enable cards. To disable them, turn both off.
 
-## Security, notes, and development
+When native cards are unavailable the plugin updates a single text checklist in place. This example was generated from simulated tool calls. The plugin currently renders these labels in Chinese.
 
-- **Privacy-conscious logging**: Stream recovery and progress-card warnings log sanitized failure reasons without message content or tokens.
-- **License & reversibility**: Licensed under [AGPL-3.0](LICENSE); uninstalling cleanly reverts all runtime changes.
-- **Architecture & contributor docs**: See the [development guide](https://github.com/wcqqq1214/astrbot_plugin_better_slack/blob/main/docs/development.md) for module layout, runtime hook design, local testing, and release workflows.
+```text
+AstrBot 工具进度 · 1/2 · 1.2s
+• 检索知识库 · 0.8s：已完成
+• 发送表格或图表：进行中
+```
+
+Cards group consecutive successful calls to the same tool and total their durations. They omit arguments and results. Progress requests time out after three seconds. The text checklist keeps eight recent rows and summarizes earlier ones.
+
+**Why is there only a loading indicator?** Check `agent_status` and the `agent_session_stopped` subscription. Slack shows a loading indicator without that event. The native Stop button targets the requester’s turn in the current thread.
+
+**Why does a webhook retry receive HTTP 503?** When the event is still being processed, HTTP 503 lets Slack retry later. Failed or cancelled dispatches release the pending entry. The adapter retains up to 10,000 handled events for ten minutes.
+
+[Changelog](CHANGELOG.md) · [Development and tests](https://github.com/wcqqq1214/astrbot_plugin_better_slack/blob/main/docs/development.md) · [AGPL-3.0](LICENSE)

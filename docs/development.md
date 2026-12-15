@@ -12,10 +12,18 @@
 - `slack_threads.py` resolves reply destinations from messages and interactions, maps persisted thread IDs back to Slack, and applies thread-specific wake rules.
 - `slack_activity.py` associates reactions and native Stop requests with the running turn, and converts configured reactions to ordinary user events.
 - `slack_data.py` reads table cells and creates native table and chart blocks alongside portable plain text. Tool output follows AstrBot's caller-owned delivery policy.
-- `slack_task_cards.py` manages opt-in threaded `plan` progress cards and compact in-place text fallback with isolated 3s timeouts, rate-limit coalescing, single-shot renewal, and cancellation sealing.
+- `slack_task_cards.py` manages threaded `plan` progress cards and compact in-place text fallback with isolated 3s timeouts, rate-limit coalescing, single-shot renewal, and cancellation sealing.
 - `slack_patch.py`: generation-guarded hooks on `SlackMessageEvent`, `SlackAdapter`, `SlackWebhookClient`, `platform_registry`, and `CONFIG_METADATA_2` (plus `rebind_running_adapters()` for hot-install/unload).
 - `pipeline_patch.py` coordinates Slack streaming, task progress and generator cleanup through `present_turn` and `InternalAgentSubStage.process`. Non-streaming turns opt into feedback separately. Elapsed times come from runtime event timestamps.
 - `tool_error_patch.py` classifies built-in tool results in `FunctionToolExecutor._execute_local` for Slack events. The Python result hook distinguishes runtime errors from printed text. File reads use the specific diagnostics emitted by AstrBot because a successful read can return an error log. The runner hook removes a redundant delivery placeholder while preserving the signal that ends the turn.
+
+## Settings and example files
+
+`_conf_schema.json` supplies the WebUI defaults. AstrBot retains saved values, including explicit `false`, and fills only missing keys. `PluginSettings` supplies the same defaults for partial configuration dictionaries. `update_settings` converts the reaction rule list into a lookup table.
+
+Keep both default sets, [the default example](../examples/default.json) and the settings tables in both READMEs in sync. [The personal agent example](../examples/agent.json) adds thread isolation, follow-ups, ten messages of history, acknowledgements and native status. Both [default](../examples/slack-default.yaml) and [agent](../examples/slack-agent.yaml) manifests use Socket Mode. They omit reaction read access because both examples leave reaction triggers empty.
+
+`reply_mode=channel` changes the Slack destination while preserving AstrBot's session ID by default. The command aliases require an isolated thread. Task cards require a streaming thread and tool status output. The plugin and platform card switches are combined with logical OR. Leave AstrBot profile preferences and other platforms unchanged.
 
 ## Runtime hooks and lifecycle safety
 
@@ -60,4 +68,4 @@ PYTHONPATH=/path/to/AstrBot /path/to/AstrBot/.venv/bin/pytest tests/ -q
 ## CI and releases
 
 - **CI** (`.github/workflows/test.yml`): runs formatting, lint, `mypy`, and version-consistency checks on the plugin environment, and runs `pytest` against AstrBot `master` (plus weekly against the latest tagged AstrBot release).
-- **Releases** (`.github/workflows/release.yml`): triggered by pushing a `vX.Y.Z` tag. Validates tag vs `metadata.yaml`, verifies all 10 version references with `.github/scripts/release_check.py versions`, extracts the matching section from `CHANGELOG.md`, and packages runtime-only files per `.gitattributes`.
+- **Releases** (`.github/workflows/release.yml`): triggered by pushing a `vX.Y.Z` tag. Validates tag vs `metadata.yaml`, verifies all 10 version references with `.github/scripts/release_check.py versions`, extracts the matching section from `CHANGELOG.md`, and packages the plugin, guides and examples per `.gitattributes`.

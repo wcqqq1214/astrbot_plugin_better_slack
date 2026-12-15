@@ -3,31 +3,31 @@
     "description": "启用原生 Markdown 与渐进式流式回复",
     "type": "bool",
     "default": true,
-    "hint": "使用 Slack 原生 Markdown 渲染回复、按 12,000 字符智能分片并保留代码块结构；在线程中优先原生流式输出，频道与受限工作区自动原地编辑。修改后需重载插件。"
+    "hint": "使用 Slack 原生 Markdown，长回复按 12,000 字符分片并保留代码块。开启 AstrBot 的「流式输出」后，线程内优先使用原生流式回复，其他情况原地更新消息。"
   },
   "native_task_cards": {
     "description": "启用 Slack 任务进度卡片（线程内）",
     "type": "bool",
-    "default": false,
-    "hint": "流式回复时展示工具名称、执行耗时和完成进度，支持已有线程和自动创建的线程。工作区不支持原生卡片时原地更新文本清单。也可在 Slack 平台设置中开启 slack_native_task_cards。"
+    "default": true,
+    "hint": "在线程中显示工具名称、耗时和进度。需开启渐进式回复、AstrBot 的「流式输出」和「输出工具调用信息」。不支持原生卡片时显示文本清单。要关闭卡片，请同时关闭 Slack 平台的任务进度卡片。"
   },
   "enable_event_dedup": {
     "description": "启用 Slack 事件去重",
     "type": "bool",
     "default": true,
-    "hint": "统一拦截 Webhook 与 Socket Mode 收到的重复 Slack 事件；处理中遇到重试会返回 503 保留安全重试机会，失败或取消立即解锁。修改后需重载插件。"
+    "hint": "对 Webhook 和 Socket Mode 的重复事件去重，包括同一条消息的提及和频道事件。处理失败或取消后允许重试。"
   },
   "enable_structured_tool_errors": {
     "description": "启用结构化工具错误上报",
     "type": "bool",
     "default": true,
-    "hint": "将直接发图/发消息失败及常用内置工具失败转为标准错误结果，避免模型误判成功并使任务卡片准确标红。修改后需重载插件。"
+    "hint": "将直接发送消息、图片和常用内置工具的失败结果标记为错误，供模型和任务卡片识别。"
   },
   "reply_mode": {
     "description": "回复位置",
     "type": "string",
-    "default": "follow",
-    "hint": "follow 仅跟随已有线程，channel 在频道自动开线程，always 在频道和私信都自动开线程。",
+    "default": "channel",
+    "hint": "channel 在频道自动开线程，私信直接回复。follow 只跟随已有线程。always 在频道和私信都自动开线程。回复位置不改变会话 ID。",
     "options": [
       "follow",
       "channel",
@@ -49,14 +49,14 @@
   "thread_commands": {
     "description": "启用线程内快捷命令",
     "type": "bool",
-    "default": false,
-    "hint": "需要按线程隔离会话。!stop、!reset、!new、!stats 和 !model 交由 AstrBot 内置命令处理，保留原权限要求。"
+    "default": true,
+    "hint": "仅在开启「按 Slack 线程隔离会话」的独立线程里生效。!stop、!reset、!new、!stats 和 !model 沿用 AstrBot 内置命令权限。"
   },
   "thread_history_limit": {
     "description": "首次进入线程时补充历史消息条数",
     "type": "int",
     "default": 0,
-    "hint": "需要按线程隔离会话和对应会话的 history 权限。0 关闭，最多 20 条。每个线程会话只补充一次，重置或新建对话后不会再次导入旧消息。"
+    "hint": "仅对独立线程生效，需相应的 history 权限。0 关闭，最多 20 条。首次补全会将包括其他参与者在内的作者 ID 和消息文字发送给模型。重置或新建对话后不会重新导入。"
   },
   "ack_reaction": {
     "description": "用表情反馈处理状态",
@@ -73,8 +73,8 @@
   "native_data_blocks": {
     "description": "启用 Slack 原生表格与图表",
     "type": "bool",
-    "default": false,
-    "hint": "读取消息中的表格，并向 Slack 会话提供绘制表格、折线图、柱状图、面积图与饼图的工具。"
+    "default": true,
+    "hint": "将收到的 Slack 表格转为文本，并给支持工具调用的模型提供 slack_send_data，用于在当前对话发送表格、折线图、柱状图、面积图和饼图。"
   },
   "reaction_triggers": {
     "description": "表情触发的任务",

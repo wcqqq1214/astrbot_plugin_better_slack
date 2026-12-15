@@ -1,5 +1,5 @@
-# Release archives carry only what AstrBot loads at runtime (git archive).
-# README links point at GitHub for the screenshots and docs left out here.
+# Ship the plugin, user guides and configuration examples via git archive.
+# The README links to the developer guide on GitHub.
 /.github export-ignore
 /.gitattributes export-ignore
 /.gitignore export-ignore

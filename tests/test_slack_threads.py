@@ -69,14 +69,7 @@ async def thread_reply(adapter, thread_ts="1.0", **fields):
 async def test_auto_thread_keeps_session_and_requires_actual_participation(
     slack, better_slack_plugin
 ):
-    update_settings(
-        {
-            "reply_mode": "channel",
-            "thread_sessions": True,
-            "thread_followups": True,
-            "native_task_cards": True,
-        }
-    )
+    update_settings({"thread_sessions": True, "thread_followups": True})
     mention = {"channel": "C1", "ts": "1.0", "user": "U1", "text": "<@UBOT> hello"}
     for kind in ("message", "app_mention"):
         await slack._handle_webhook_event(
@@ -126,7 +119,7 @@ async def test_auto_thread_keeps_session_and_requires_actual_participation(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("unique", [True, False])
 async def test_thread_commands_preserve_astrbot_permissions(slack, unique):
-    update_settings({"thread_sessions": True, "thread_commands": True})
+    update_settings({"thread_sessions": True})
     slack.settings["unique_session"] = unique
     reset = await incoming(slack, thread_ts="1.0", text="!reset")
     other = await incoming(slack, thread_ts="1.0", user="U2", text="!model 2")
@@ -314,7 +307,7 @@ async def test_slack_data_stays_on_one_request_and_falls_back_only_on_rejection(
     from astrbot.core.agent.tool import ToolSet
     from slack_sdk.errors import SlackApiError
 
-    update_settings({"native_data_blocks": True, "enable_progressive_streaming": False})
+    update_settings({"enable_progressive_streaming": False})
     table = {
         "type": "table",
         "rows": [
