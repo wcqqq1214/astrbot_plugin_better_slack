@@ -31,6 +31,9 @@ from slack_sdk.web.async_slack_response import AsyncSlackResponse
 def slack_event(monkeypatch):
     monkeypatch.setattr(AstrMessageEvent, "send", AsyncMock())
     monkeypatch.setattr(AstrMessageEvent, "send_streaming", AsyncMock())
+    monkeypatch.setattr(
+        "astrbot.core.platform.astr_message_event.Metric.upload", AsyncMock()
+    )
     monkeypatch.setattr(Platform, "send_by_session", AsyncMock())
     message = AstrBotMessage()
     message.type = MessageType.GROUP_MESSAGE

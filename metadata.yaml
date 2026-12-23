@@ -11,4 +11,6 @@ tags:
   - streaming
   - markdown
   - task-cards
+support_platforms:
+  - slack
 astrbot_version: ">=4.30.0"

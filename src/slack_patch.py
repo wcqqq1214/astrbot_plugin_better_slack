@@ -280,6 +280,10 @@ def install(current_context: Callable[[], Any]) -> Callable[[], None]:
             )
             if close_stream is not None:
                 await close_stream()
+        record_send = getattr(self, "_record_streaming_send", None)
+        if callable(record_send):
+            record_send()
+            return None
         return await AstrMessageEvent.send_streaming(self, generator, use_fallback)
 
     def event_outline_chain(original, self, chain):

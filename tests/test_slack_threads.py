@@ -402,7 +402,13 @@ async def test_thread_routing_keeps_parent_restrictions_and_thread_model(
     sp = SimpleNamespace(
         get=lambda key, default, *, scope, scope_id: bindings.get(scope_id, default)
     )
-    manager = AstrBotConfigManager({"platform_settings": {}}, UmopConfigRouter(sp), sp)
+
+    class _ConfigDict(dict):
+        config_path = "default.json"
+
+    manager = AstrBotConfigManager(
+        _ConfigDict({"platform_settings": {}}), UmopConfigRouter(sp), sp
+    )
     manager.confs["restricted"] = {"platform_settings": {"id_blacklist": ["U2"]}}
     manager.abconf_data = {
         "restricted": {"name": "restricted", "path": "restricted.json"}

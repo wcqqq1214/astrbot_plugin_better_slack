@@ -55,6 +55,9 @@ def stream(request, monkeypatch):
     monkeypatch.setattr(AstrMessageEvent, "send", AsyncMock())
     monkeypatch.setattr(AstrMessageEvent, "send_streaming", AsyncMock())
     monkeypatch.setattr(
+        "astrbot.core.platform.astr_message_event.Metric.upload", AsyncMock()
+    )
+    monkeypatch.setattr(
         "astrbot.core.pipeline.respond.stage.call_event_hook",
         AsyncMock(return_value=False),
     )
@@ -528,3 +531,30 @@ async def test_tool_direct_send_order_inflight_wait_and_failure_stop(
     with pytest.raises(RuntimeError, match="Flush response lost"):
         await stream.event.send_streaming(caught_chunks())
     assert stream.event._stream is None
+
+
+@pytest.mark.asyncio
+async def test_native_streaming_uses_record_streaming_send_and_falls_back_on_legacy(
+    stream, monkeypatch
+):
+    metric = AsyncMock()
+    fallback = AsyncMock(side_effect=AssertionError("fallback must not run"))
+    monkeypatch.setattr(
+        "astrbot.core.platform.astr_message_event.Metric.upload", metric
+    )
+    monkeypatch.setattr(AstrMessageEvent, "send_streaming", fallback)
+
+    await stream.event.send_streaming(_async_iter([MessageChain([Plain("Hi")])]))
+    await asyncio.sleep(0)
+
+    assert stream.event._has_send_oper is True
+    metric.assert_awaited_once()
+    fallback.assert_not_awaited()
+
+    legacy_fallback = AsyncMock()
+    monkeypatch.setattr(AstrMessageEvent, "_record_streaming_send", None)
+    monkeypatch.setattr(AstrMessageEvent, "send_streaming", legacy_fallback)
+
+    await stream.event.send_streaming(_async_iter([MessageChain([Plain("Legacy")])]))
+
+    legacy_fallback.assert_awaited_once()
