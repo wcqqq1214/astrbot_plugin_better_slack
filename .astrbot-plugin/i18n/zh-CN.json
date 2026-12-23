@@ -1,0 +1,71 @@
+{
+  "metadata": {
+    "display_name": "Better Slack",
+    "short_desc": "让 AstrBot 在 Slack 线程中流式回复、展示工具进度，发送表格与图表。",
+    "desc": "增强内置 Slack 适配器：原生 Markdown、流式回复、任务进度卡片、表格图表与线程会话，并支持事件去重和表情交互。"
+  },
+  "config": {
+    "enable_progressive_streaming": {
+      "description": "原生 Markdown 与流式回复",
+      "hint": "使用 Slack 原生 Markdown 渲染并自动拆分长消息；开启 AstrBot「流式输出」后支持边生成边输出。"
+    },
+    "native_task_cards": {
+      "description": "线程任务进度卡片",
+      "hint": "在线程中展示工具进度与耗时（需开启流式输出与「输出工具调用信息」；不支持原生卡片时自动降级为文本清单）。"
+    },
+    "enable_event_dedup": {
+      "description": "事件去重",
+      "hint": "拦截 Webhook 与 Socket Mode 的重复推送（含同一消息的频道与提及事件），失败或取消后仍允许重试。"
+    },
+    "enable_structured_tool_errors": {
+      "description": "工具失败精确上报",
+      "hint": "将发图、发消息及内置工具的失败准确标记为错误，供模型和任务卡片识别。"
+    },
+    "reply_mode": {
+      "description": "回复位置",
+      "hint": "channel：频道开线程、私信直复；follow：仅跟随已有线程；always：频道与私信均开线程（不影响会话隔离）。",
+      "labels": [
+        "仅跟随已有线程",
+        "频道开线程、私信直复",
+        "频道与私信均开线程"
+      ],
+      "subtitles": [
+        "不自动新建线程，仅在已有线程内延续",
+        "默认推荐：频道自动开线程，私信直接回复",
+        "频道与私信都自动开线程（不影响会话隔离）"
+      ]
+    },
+    "thread_sessions": {
+      "description": "按线程隔离会话",
+      "hint": "每个线程拥有独立上下文（保留按用户隔离）。如在路由或白名单中填写了完整会话 ID，开启后需同步更新。"
+    },
+    "thread_followups": {
+      "description": "线程内免 @ 追问",
+      "hint": "在机器人已参与的频道线程中可直接追问（@ 其他用户时不打断）。需订阅频道 message 事件。"
+    },
+    "thread_commands": {
+      "description": "线程快捷命令",
+      "hint": "独立线程内支持 !stop / !reset / !new / !stats / !model（需先开启「按线程隔离会话」，沿用原命令权限）。"
+    },
+    "thread_history_limit": {
+      "description": "首次进线程补充历史条数",
+      "hint": "0 关闭，最多 20 条（仅独立线程生效，需对应 history 权限）。开启后首次会把线程内其他人的消息与作者 ID 发给模型。"
+    },
+    "ack_reaction": {
+      "description": "表情反馈处理状态",
+      "hint": "处理中加 👀、回复或结束后移除、失败加 ❌。需 reactions:write。"
+    },
+    "agent_status": {
+      "description": "原生处理状态与停止按钮",
+      "hint": "在线程显示处理状态；订阅 agent_session_stopped 后支持通过 Slack 停止按钮中止请求。"
+    },
+    "native_data_blocks": {
+      "description": "原生表格与图表",
+      "hint": "解析收到的 Slack 表格，并为模型提供 slack_send_data 工具发送表格及折线/柱状/面积/饼图。"
+    },
+    "reaction_triggers": {
+      "description": "表情触发任务",
+      "hint": "每行填 表情名=指令（如 memo=总结这条回复），仅响应机器人消息上的表情。需 reactions:read 与 reaction_added。"
+    }
+  }
+}

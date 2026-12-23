@@ -6,6 +6,9 @@ version: 1.1.2
 author: wcqqq1214
 repo: https://github.com/wcqqq1214/astrbot_plugin_better_slack
 category: platform_adapter
+links:
+  homepage: https://github.com/wcqqq1214/astrbot_plugin_better_slack
+  issues: https://github.com/wcqqq1214/astrbot_plugin_better_slack/issues
 tags:
   - slack
   - streaming

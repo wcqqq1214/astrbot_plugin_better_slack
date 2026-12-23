@@ -1,0 +1,71 @@
+{
+  "metadata": {
+    "display_name": "Better Slack",
+    "short_desc": "Stream replies in Slack threads, show tool progress cards, and send native tables and charts.",
+    "desc": "Enhances the built-in Slack adapter with native Markdown, progressive streaming, task progress cards, tables and charts, thread-scoped sessions, event deduplication, and reaction interactions."
+  },
+  "config": {
+    "enable_progressive_streaming": {
+      "description": "Native Markdown and streaming replies",
+      "hint": "Renders native Slack Markdown and splits long messages automatically. Enable AstrBot streaming output for progressive replies."
+    },
+    "native_task_cards": {
+      "description": "Thread task progress cards",
+      "hint": "Displays tool progress and duration in threads (requires streaming output and tool call output; falls back to text checklists when unsupported)."
+    },
+    "enable_event_dedup": {
+      "description": "Event deduplication",
+      "hint": "Filters duplicate Webhook and Socket Mode deliveries (including matching channel and mention events) while still allowing retries after failure or cancellation."
+    },
+    "enable_structured_tool_errors": {
+      "description": "Structured tool error reporting",
+      "hint": "Marks image, message, and built-in tool failures accurately so models and task cards can handle them."
+    },
+    "reply_mode": {
+      "description": "Reply placement",
+      "hint": "channel: thread in channels, reply directly in DMs; follow: reply only inside existing threads; always: thread in both channels and DMs (does not change session isolation).",
+      "labels": [
+        "Existing threads only",
+        "Thread in channels, direct in DMs",
+        "Thread everywhere"
+      ],
+      "subtitles": [
+        "Never start new threads automatically",
+        "Recommended: auto-thread channels and reply directly in DMs",
+        "Start a thread in both channels and DMs"
+      ]
+    },
+    "thread_sessions": {
+      "description": "Isolate sessions per thread",
+      "hint": "Gives each thread its own conversation history (preserving per-user isolation). Update any routes or allowlists matching full session IDs."
+    },
+    "thread_followups": {
+      "description": "Follow up without @mention in threads",
+      "hint": "Allows unmentioned follow-ups in channel threads the bot has joined (ignores messages mentioning other users). Requires channel message events."
+    },
+    "thread_commands": {
+      "description": "Thread quick commands",
+      "hint": "Supports !stop, !reset, !new, !stats, and !model inside isolated threads with standard AstrBot permissions (requires thread_sessions)."
+    },
+    "thread_history_limit": {
+      "description": "Prior thread history limit",
+      "hint": "0 disables quoting prior messages (max 20; isolated threads only, requires history scopes). First entry may send other participants' messages and author IDs to the model."
+    },
+    "ack_reaction": {
+      "description": "Reaction status feedback",
+      "hint": "Adds eyes while working, removes on completion, and adds X on failure. Requires reactions:write."
+    },
+    "agent_status": {
+      "description": "Native status and Stop button",
+      "hint": "Shows processing status in threads and enables Slack's Stop button when subscribed to agent_session_stopped."
+    },
+    "native_data_blocks": {
+      "description": "Native tables and charts",
+      "hint": "Parses incoming Slack tables and provides the slack_send_data tool for tables plus line, bar, area, and pie charts."
+    },
+    "reaction_triggers": {
+      "description": "Reaction-triggered tasks",
+      "hint": "One reaction=instruction pair per line (for example memo=Summarize this reply). Only reacts to bot messages. Requires reactions:read and reaction_added."
+    }
+  }
+}
