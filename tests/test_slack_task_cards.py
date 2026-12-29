@@ -78,7 +78,9 @@ async def _send_through_respond(event, chunks):
     "outcome",
     ["success", "exception", "mcp_error", "direct_rejected", "off", "hidden", "tts"],
 )
-async def test_task_cards_through_real_tool_runner_and_respond(thread_event, outcome):
+async def test_task_cards_through_real_tool_runner_and_respond(
+    thread_event, outcome, chat_api
+):
     from mcp.types import CallToolResult, TextContent
 
     thread_event.event.native_task_cards = outcome != "off"
@@ -125,7 +127,11 @@ async def test_task_cards_through_real_tool_runner_and_respond(thread_event, out
     runner = ToolLoopAgentRunner()
     ctx = ContextWrapper(
         context=SimpleNamespace(
-            event=thread_event.event, context=SimpleNamespace(), _output_turn=None
+            event=thread_event.event,
+            context=SimpleNamespace(),
+            _output_turn=None,
+            _output_chat=None,
+            send_to_user=True,
         )
     )
     await runner.reset(
@@ -160,23 +166,27 @@ async def test_task_cards_through_real_tool_runner_and_respond(thread_event, out
         )
 
     provider.text_chat_stream = text_chat_stream
-    from astrbot.core.agent.runtime import AgentInput, AgentPermissions
-    from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildResult
     from astrbot.core.astr_agent_runtime.session import NativeAgentSession
     from astrbot.core.config.default import DEFAULT_CONFIG
 
     plugin_ctx = MagicMock()
     plugin_ctx.get_config.return_value = DEFAULT_CONFIG
     plugin_ctx.get_locale = AsyncMock(return_value="zh-CN")
-    session = NativeAgentSession(
-        SimpleNamespace(context=plugin_ctx, _active_main={}),
-        "conv",
-        thread_event.event.unified_msg_origin,
-    )
-    session._prepare_turn = AsyncMock(
-        return_value=MainAgentBuildResult(runner, runner.req, provider)
-    )
-    turn = await session.run_turn(AgentInput(thread_event.event, AgentPermissions()))
+    if chat_api.separate_event:
+        session = NativeAgentSession("conv")
+        session.prepare(runner, max_steps=6)
+    else:
+        from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildResult
+
+        session = NativeAgentSession(
+            SimpleNamespace(context=plugin_ctx, _active_main={}),
+            "conv",
+            thread_event.event.unified_msg_origin,
+        )
+        session._prepare_turn = AsyncMock(
+            return_value=MainAgentBuildResult(runner, runner.req, provider)
+        )
+    turn = await session.run_turn(chat_api.input(thread_event.event))
     thread_event.event.bind_agent_turn(turn)
     try:
         await _send_through_respond(
@@ -186,6 +196,7 @@ async def test_task_cards_through_real_tool_runner_and_respond(thread_event, out
                 streaming=True,
                 show_tool_use=outcome != "hidden",
                 context=plugin_ctx,
+                **chat_api.options(thread_event.event),
             ),
         )
     finally:

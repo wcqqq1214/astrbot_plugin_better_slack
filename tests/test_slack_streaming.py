@@ -17,7 +17,7 @@ from astrbot.api.platform import (
 )
 from astrbot.core import agent_output
 from astrbot.core.agent.events import TextDelta, TurnResult
-from astrbot.core.agent.runtime import AgentInput, AgentPermissions, AgentSession
+from astrbot.core.agent.runtime import AgentSession
 from astrbot.core.message.message_event_result import (
     MessageEventResult,
     ResultContentType,
@@ -53,7 +53,6 @@ def stream(request, monkeypatch):
         SimpleNamespace(monotonic=lambda: clock.now),
     )
     monkeypatch.setattr(AstrMessageEvent, "send", AsyncMock())
-    monkeypatch.setattr(AstrMessageEvent, "send_streaming", AsyncMock())
     monkeypatch.setattr(
         "astrbot.core.platform.astr_message_event.Metric.upload", AsyncMock()
     )
@@ -433,7 +432,7 @@ async def test_paused_generation_flushes_and_oversized_preserves_fences(
 
 @pytest.mark.asyncio
 async def test_tool_direct_send_order_inflight_wait_and_failure_stop(
-    stream, monkeypatch
+    stream, monkeypatch, chat_api
 ):
     messages = []
 
@@ -467,13 +466,18 @@ async def test_tool_direct_send_order_inflight_wait_and_failure_stop(
         async def history(self):
             return []
 
-    session = ImageSession("images", stream.event.unified_msg_origin)
-    turn = await session.run_turn(AgentInput(stream.event, AgentPermissions()))
+    session = chat_api.session(ImageSession, "images", stream.event)
+    turn = await session.run_turn(chat_api.input(stream.event))
     stream.event.bind_agent_turn(turn)
     try:
         await _run_respond(
             stream.event,
-            agent_output.present_turn(turn, streaming=True, show_tool_use=False),
+            agent_output.present_turn(
+                turn,
+                streaming=True,
+                show_tool_use=False,
+                **chat_api.options(stream.event),
+            ),
             {
                 "provider_settings": {
                     "unsupported_streaming_strategy": "realtime_segmenting"
@@ -538,7 +542,8 @@ async def test_native_streaming_uses_record_streaming_send_and_falls_back_on_leg
     stream, monkeypatch
 ):
     metric = AsyncMock()
-    fallback = AsyncMock(side_effect=AssertionError("fallback must not run"))
+    has_recorder = hasattr(AstrMessageEvent, "_record_streaming_send")
+    fallback = AsyncMock(wraps=AstrMessageEvent.send_streaming)
     monkeypatch.setattr(
         "astrbot.core.platform.astr_message_event.Metric.upload", metric
     )
@@ -549,10 +554,13 @@ async def test_native_streaming_uses_record_streaming_send_and_falls_back_on_leg
 
     assert stream.event._has_send_oper is True
     metric.assert_awaited_once()
-    fallback.assert_not_awaited()
+    if has_recorder:
+        fallback.assert_not_awaited()
+    else:
+        fallback.assert_awaited_once()
 
     legacy_fallback = AsyncMock()
-    monkeypatch.setattr(AstrMessageEvent, "_record_streaming_send", None)
+    monkeypatch.setattr(AstrMessageEvent, "_record_streaming_send", None, raising=False)
     monkeypatch.setattr(AstrMessageEvent, "send_streaming", legacy_fallback)
 
     await stream.event.send_streaming(_async_iter([MessageChain([Plain("Legacy")])]))

@@ -36,6 +36,41 @@ from mcp.types import CallToolResult, TextContent
 from slack_sdk.web.async_client import AsyncWebClient
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_webchat_receives_original_reply_with_slack_enabled(chat_api, streaming):
+    from astrbot.core.agent.events import TextDelta, TurnFinished, TurnResult
+    from astrbot.core.agent.output import PlainOutput
+    from astrbot.core.agent.runtime import AgentTurn
+    from astrbot.core.platform.sources.webchat.webchat_event import WebChatMessageEvent
+
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.sender = MessageMember("user", "WebChat")
+    message.session_id = "web"
+    event = WebChatMessageEvent(
+        "hello",
+        message,
+        PlatformMetadata(name="webchat", id="webchat", description="WebChat"),
+        "web",
+    )
+    turn = AgentTurn(
+        SimpleNamespace(runtime_name="astrbot", id="web"), chat_api.input(event)
+    )
+    if streaming:
+        turn.emit(TextDelta(message_id="answer", part_index=0, text="reply"))
+    turn.emit(TurnFinished(result=TurnResult(content=(PlainOutput(text="reply"),))))
+    replies = [
+        part.text
+        async for chain in internal.present_turn(
+            turn, streaming=streaming, **chat_api.options(event)
+        )
+        for part in chain.chain
+    ]
+    assert replies == ["reply"]
+    assert not hasattr(event, "_better_slack_chains")
+
+
 @pytest.fixture
 def dispatch(monkeypatch, tmp_path):
     client = AsyncWebClient(token="xoxb-test")
@@ -86,7 +121,11 @@ def dispatch(monkeypatch, tmp_path):
         tool=SendMessageToUserTool(),
         wrapper=ContextWrapper(
             context=SimpleNamespace(
-                event=event, context=context, _output_turn=None, send_to_user=True
+                event=event,
+                context=context,
+                _output_turn=None,
+                _output_chat=None,
+                send_to_user=True,
             )
         ),
         messages=[
@@ -179,12 +218,14 @@ async def test_send_message_tool_failure_does_not_fallback_or_record_history(dis
 
 
 @pytest.mark.asyncio
-async def test_internal_agent_sub_stage_closes_present_turn_on_failure(monkeypatch):
+async def test_internal_agent_sub_stage_closes_present_turn_on_failure(
+    monkeypatch, chat_api
+):
     from contextlib import aclosing
     from copy import deepcopy
 
     from astrbot.core.agent.events import TextDelta, TurnResult
-    from astrbot.core.agent.runtime import AgentInput, AgentPermissions, AgentSession
+    from astrbot.core.agent.runtime import AgentSession
     from astrbot_plugin_better_slack.src.config_state import update_settings
 
     update_settings({"agent_status": True})
@@ -233,7 +274,12 @@ async def test_internal_agent_sub_stage_closes_present_turn_on_failure(monkeypat
         async def history(self):
             return []
 
-    session = HangingSession("conv", event.unified_msg_origin)
+    session = chat_api.session(HangingSession, "conv", event)
+    if chat_api.separate_event:
+        from astrbot.core.agent_service import AgentService
+
+        plugin_ctx.agent = AgentService(None, {})
+        plugin_ctx.agent.open_chat_session = AsyncMock(return_value=session)
     runtime = SimpleNamespace(
         active_turn=lambda umo: None,
         open_session=AsyncMock(return_value=session),
@@ -246,7 +292,7 @@ async def test_internal_agent_sub_stage_closes_present_turn_on_failure(monkeypat
     monkeypatch.setattr(
         internal,
         "prepare_agent_input",
-        AsyncMock(return_value=AgentInput(event, AgentPermissions())),
+        AsyncMock(return_value=chat_api.input(event)),
     )
     monkeypatch.setattr(internal, "admit_agent_input", AsyncMock(return_value=True))
 

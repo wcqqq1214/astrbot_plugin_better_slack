@@ -55,7 +55,9 @@ class _TurnEventProxy:
             async for output in outputs:
                 if self._feedback:
                     if isinstance(output.payload, TurnStarted):
-                        self._event._better_slack_activity = SlackActivity(self._turn)
+                        self._event._better_slack_activity = SlackActivity(
+                            self._turn, self._event
+                        )
                     elif isinstance(output.payload, TurnFinished) and (
                         activity := getattr(self._event, "_better_slack_activity", None)
                     ):
@@ -68,13 +70,13 @@ class _TurnEventProxy:
 async def _slack_present_turn(
     original_present_turn: Any,
     turn: Any,
+    slack_event: SlackMessageEvent,
     progressive: bool,
     **options: Any,
 ) -> AsyncGenerator[MessageChain, None]:
-    event = turn.input.event
-    ensure_event_attrs(event)
+    ensure_event_attrs(slack_event)
     if progressive:
-        event.bind_agent_turn(turn)
+        slack_event.bind_agent_turn(turn)
     feedback = options.get("emit_output", True) and (
         SETTINGS.ack_reaction or SETTINGS.agent_status
     )
@@ -82,11 +84,11 @@ async def _slack_present_turn(
         progressive
         and options.get("emit_output", True)
         and options.get("show_tool_use", True)
-        and event.native_task_cards
-        and event.get_extra("action_type") != "live"
+        and slack_event.native_task_cards
+        and slack_event.get_extra("action_type") != "live"
     )
     if not native_cards:
-        proxy = _TurnEventProxy(turn, event, feedback=feedback)
+        proxy = _TurnEventProxy(turn, slack_event, feedback=feedback)
         async with aclosing(original_present_turn(proxy, **options)) as outputs:
             async for chain in outputs:
                 yield chain
@@ -122,7 +124,9 @@ async def _slack_present_turn(
                 )
             )
 
-    proxy = _TurnEventProxy(turn, event, on_tool_event=on_tool_event, feedback=feedback)
+    proxy = _TurnEventProxy(
+        turn, slack_event, on_tool_event=on_tool_event, feedback=feedback
+    )
 
     async def produce() -> None:
         try:
@@ -151,6 +155,14 @@ async def _slack_present_turn(
 
 
 def _present_turn(original, turn, **options):
+    # New Core passes the platform event separately. Only older turns own it.
+    event = (
+        options["event"]
+        if "event" in options
+        else getattr(getattr(turn, "input", None), "event", None)
+    )
+    if not isinstance(event, SlackMessageEvent):
+        return original(turn, **options)
     progressive = (
         SETTINGS.enable_progressive_streaming
         and options["streaming"]
@@ -158,12 +170,11 @@ def _present_turn(original, turn, **options):
     )
     if not progressive and not (SETTINGS.ack_reaction or SETTINGS.agent_status):
         return original(turn, **options)
-    event = turn.input.event
 
     async def present():
         try:
             async with aclosing(
-                _slack_present_turn(original, turn, progressive, **options)
+                _slack_present_turn(original, turn, event, progressive, **options)
             ) as chains:
                 async for chain in chains:
                     if not event.get_extra("better_slack_stopped"):
@@ -200,16 +211,19 @@ def install() -> Callable[[], None]:
     """Route only Slack streaming or feedback turns through presentation hooks."""
     stage = internal_mod.InternalAgentSubStage
     state = getattr(stage, _STATE_ATTR, None)
-    # A retired streaming-only dispatcher leaves an empty state after unload.
-    # Keep the dispatchers independent of the options added by each generation.
+    # Pre-1.1.3 wrappers dereference input.event before calling the handler.
+    # Leave them inert on hot upgrades, including under other plugins' wrappers.
+    if state and "route" not in state:
+        state["active"] = False
+        state = None
     if not state:
         state = {"active": False}
 
         def wrap_present(original):
             @wraps(original)
             def dispatch(turn, **options):
-                if state["active"] and isinstance(turn.input.event, SlackMessageEvent):
-                    return state["present"](original, turn, **options)
+                if state["active"]:
+                    return state["route"](original, turn, **options)
                 return original(turn, **options)
 
             return dispatch
@@ -237,7 +251,7 @@ def install() -> Callable[[], None]:
         active=True,
         settings=SETTINGS,
         generation=generation,
-        present=_present_turn,
+        route=_present_turn,
         process=_process,
     )
 

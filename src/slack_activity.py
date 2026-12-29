@@ -23,9 +23,9 @@ _ACTIVE: dict[tuple[AsyncWebClient, str, str], list[SlackActivity]] = {}
 class SlackActivity:
     """Keep optional feedback independent of the answer and owned by one turn."""
 
-    def __init__(self, turn: AgentTurn) -> None:
+    def __init__(self, turn: AgentTurn, event: SlackMessageEvent) -> None:
         self.turn = turn
-        self.event = event = turn.input.event
+        self.event = event
         self.target = target = reply_target(event)
         self.client = copy(event.web_client)
         self.client.retry_handlers = []

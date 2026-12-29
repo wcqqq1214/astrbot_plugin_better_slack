@@ -31,6 +31,34 @@ def _load_plugin_package():
 _plugin_pkg = _load_plugin_package()
 
 
+@pytest.fixture
+def chat_api():
+    """Use the host's real chat contract on both sides of the 4.30.5 refactor."""
+    from astrbot.core.agent.runtime import AgentInput, AgentPermissions
+
+    separate_event = "event" not in AgentInput.__dataclass_fields__
+
+    def make_input(event):
+        if separate_event:
+            return AgentInput(permissions=AgentPermissions())
+        return AgentInput(event=event, permissions=AgentPermissions())
+
+    def session(cls, name, event):
+        if separate_event:
+            return cls(name)
+        return cls(name, event.unified_msg_origin)
+
+    def options(event):
+        return {"event": event} if separate_event else {}
+
+    return SimpleNamespace(
+        separate_event=separate_event,
+        input=make_input,
+        session=session,
+        options=options,
+    )
+
+
 @pytest.fixture(autouse=True)
 def better_slack_plugin():
     """Activate plugin runtime hooks for each test and restore on teardown."""

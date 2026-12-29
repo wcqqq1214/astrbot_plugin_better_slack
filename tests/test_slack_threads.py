@@ -9,7 +9,7 @@ from astrbot.api.event import MessageChain
 from astrbot.api.platform import MessageSession
 from astrbot.core import agent_output
 from astrbot.core.agent.events import TextDelta, TurnResult, TurnStatus
-from astrbot.core.agent.runtime import AgentInput, AgentPermissions, AgentSession
+from astrbot.core.agent.runtime import AgentSession
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.event_bus import EventBus
 from astrbot.core.pipeline.waking_check.stage import WakingCheckStage
@@ -180,7 +180,7 @@ async def test_timed_out_reaction_is_removed_when_the_turn_ends(slack):
     event = await incoming(slack)
     api = slack.web_client.api_call
     api.side_effect = [TimeoutError(), {"ok": True}]
-    activity = SlackActivity(SimpleNamespace(input=SimpleNamespace(event=event)))
+    activity = SlackActivity(SimpleNamespace(), event)
     await activity.close()
     assert [call.args[0] for call in api.await_args_list] == [
         "reactions.add",
@@ -189,7 +189,7 @@ async def test_timed_out_reaction_is_removed_when_the_turn_ends(slack):
 
 
 @pytest.mark.asyncio
-async def test_native_stop_is_bound_to_the_requester_and_thread(slack):
+async def test_native_stop_is_bound_to_the_requester_and_thread(slack, chat_api):
     update_settings(
         {"agent_status": True, "ack_reaction": True, "enable_event_dedup": False}
     )
@@ -216,10 +216,12 @@ async def test_native_stop_is_bound_to_the_requester_and_thread(slack):
         return {"ok": True, "ts": "3.0"}
 
     slack.web_client.api_call.side_effect = api
-    session = RunningSession("conv", event.unified_msg_origin)
-    turn = await session.run_turn(AgentInput(event, AgentPermissions()))
+    session = chat_api.session(RunningSession, "conv", event)
+    turn = await session.run_turn(chat_api.input(event))
     delivery = asyncio.create_task(
-        event.send_streaming(agent_output.present_turn(turn, streaming=True))
+        event.send_streaming(
+            agent_output.present_turn(turn, streaming=True, **chat_api.options(event))
+        )
     )
     try:
         await asyncio.wait_for(acknowledged.wait(), 2)
@@ -349,7 +351,9 @@ async def test_slack_data_stays_on_one_request_and_falls_back_only_on_rejection(
     assert shared.empty()
     tool = req.func_tool.get_tool("slack_send_data")
     ctx = ContextWrapper(
-        context=SimpleNamespace(event=event, send_to_user=True, _output_turn=None)
+        context=SimpleNamespace(
+            event=event, send_to_user=True, _output_turn=None, _output_chat=None
+        )
     )
     data = {
         "title": "Counts",
