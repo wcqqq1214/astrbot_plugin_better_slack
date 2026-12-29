@@ -1,5 +1,19 @@
 # Changelog
 
+## [v1.1.3] - 2026-12-30
+
+### 修复
+
+- 修复启用 Better Slack 后，WebChat 等平台在部分 AstrBot 4.30.5 开发版上回复失败的问题。流式和普通回复均可正常通过，仍兼容从 `AgentInput` 读取事件的旧版 Core。
+- Slack 的流式回复、任务进度和停止按钮共用本轮消息事件。热更新时停用旧版的事件判断逻辑，无需修改配置。
+- 适配新版 Core 的流式发送统计，并补齐中英文配置说明。
+
+### Fixes
+
+- Fixed an `AgentInput.event` error that blocked WebChat and other platforms on newer AstrBot 4.30.5 builds. Both streaming and regular replies work with the separate event argument and with older Core releases.
+- Slack streaming, progress cards and stop controls now share the event for the current turn. Hot upgrades retire the old dispatcher. Existing settings are preserved.
+- Updated streaming delivery accounting and added English and Chinese settings labels.
+
 ## [v1.1.2] - 2026-12-16
 
 ### 修复

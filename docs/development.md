@@ -27,6 +27,7 @@ Keep `_conf_schema.json`, `PluginSettings` (`src/config_state.py`), [the default
 
 ## Runtime hooks and lifecycle safety
 
+- **Chat events**. Newer Core builds pass `event` to `present_turn`. Only look on the input when that keyword is absent. Pass the original options through to Core and use the same event for Slack streaming and feedback. Both contracts occur under AstrBot 4.30.5. On a hot upgrade from v1.1.2, deactivate the previous dispatcher before installing its replacement.
 - **Platform scope**: Shared hooks verify that the active execution belongs to a `SlackMessageEvent` and pass other platforms straight through to AstrBot. Non-Slack methods and `Context.send_message` remain unmodified, while the Slack adapter checks active context and destinations before inheriting a thread.
 - **Generation guards**: Reloading updates handlers and settings in place; only the active generation can deactivate its handlers, and outer dispatchers remain in place so unloading does not clobber hooks added by other plugins.
 - **Hot-rebind on live adapters**: Because `SlackAdapter` captures bound handler methods on `webhook_client.event_handler` and `socket_client.event_handler` during initialization, `rebind_running_adapters()` updates live adapter metadata and client handlers on `initialize()` and restores original flags on `terminate()`.
@@ -52,7 +53,7 @@ uv run ruff format --check .
 uv run ruff check .
 uv run mypy
 uv run python .github/scripts/release_check.py versions
-uv run python .github/scripts/release_check.py notes v1.1.1
+uv run python .github/scripts/release_check.py notes v1.1.3
 ```
 
 Run the full test suite against an unmodified AstrBot checkout:
